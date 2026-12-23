@@ -2,6 +2,10 @@
 
 Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
+## Neu in 0.2.1
+
+- Text-Import versteht Mengen hinter der Zutat („Zucchini 200g“) sowie Zeit und Kalorien in eigenen Zeilen
+
 ## Neu in 0.2.0
 
 - Essensplan von Donnerstag bis Mittwoch: Tage auswählen, Woche automatisch auffüllen, Portionen je Tag

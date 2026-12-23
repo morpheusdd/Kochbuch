@@ -90,6 +90,30 @@ Zubereitung:
                          [(500, "g", "Kartoffeln"), (2, "", "Zwiebeln"), (200, "ml", "Sahne"), (None, "", "Salz")])
         self.assertEqual(len(e["schritte"]), 2)
 
+    def test_menge_hinten(self):
+        e = r.aus_text("""Buchweizen-Erdnusspfanne mit Hähnchen
+30 min
+903 kcal
+Zutaten
+für 2 Portionen
+Zucchini 200g
+Rapsöl 2 EL
+Rote Zwiebel 1
+Knoblauch 3 Zehe(n)
+Stückige Tomaten (Dose)
+200g
+Pfeffer 0.5 TL
+Mehl Type 405
+Hähnchenbrustfilets
+300g
+Zubereitung
+1. Hähnchen würfeln.
+2. Alles 10 Minuten köcheln.""")
+        self.assertEqual([(z["menge"], z["einheit"], z["name"]) for z in e["zutaten"]],
+                         [(200, "g", "Zucchini"), (2, "EL", "Rapsöl"), (1, "", "Rote Zwiebel"), (3, "Zehe", "Knoblauch"),
+                          (200, "g", "Stückige Tomaten (Dose)"), (.5, "TL", "Pfeffer"), (None, "", "Mehl Type 405"), (300, "g", "Hähnchenbrustfilets")])
+        self.assertEqual((e["portionen"], e["zeit"], e["kcal"], len(e["schritte"])), (2, 30, 903, 2))
+
     def test_pruefe(self):
         with self.assertRaises(ValueError):
             r.pruefe({"titel": "  "})

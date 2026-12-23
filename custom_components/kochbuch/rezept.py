@@ -71,9 +71,23 @@ def _lies_menge(zeile):
     return round(wert, 3), zeile[treffer.end():].lstrip()
 
 
+HINTEN = re.compile(rf"^(?P<n>.*[^\W\d_][^\d]*?)\s+(?P<m>(?:{ZAHL}\s*)?[¼½¾⅓⅔⅛⅕]|{ZAHL})\s*(?P<e>[A-Za-zÄÖÜäöüß]+(?:\([a-zäöü]+\))?\.?)?$")
+
+
+def _menge_hinten(zeile):
+    """„Zucchini 200g“ in „200 g Zucchini“ drehen, so schreibt es zum Beispiel Choosy."""
+    treffer = HINTEN.match(zeile)
+    if not treffer or _lies_menge(zeile)[0] is not None or re.search(r"\b(?:type|typ|nr\.?|no\.?)$", treffer["n"], re.I):
+        return None
+    if treffer["e"] and treffer["e"].rstrip(".").lower() not in EINHEITEN:
+        return None
+    return " ".join(x for x in (treffer["m"], treffer["e"], treffer["n"]) if x)
+
+
 def zutat(zeile):
     """„1 ½ EL Öl“ in Menge, Einheit und Name zerlegen."""
     zeile = re.sub(r"^[\s•·▪️▢☐*✔✅–—-]+", "", text(zeile, 300)).replace("\n", " ")
+    zeile = _menge_hinten(zeile) or zeile
     menge, rest = _lies_menge(zeile)
     bis = None
     if menge is not None:
@@ -312,6 +326,17 @@ KOPF_S = re.compile(r"^\W*(?:zubereitung|anleitung|so geht'?s|so geht’s|und so
 
 def _verbinde_mengen(zeilen):
     """Von Webseiten kopiert stehen Menge und Zutat oft in getrennten Zeilen: „500 g“, dann „Mehl“."""
+    # Steht der Name vorn („Zucchini 200g“), gehört eine einzelne Menge zur Zeile davor.
+    if sum(1 for z in zeilen if len(z) < 60 and (t := HINTEN.match(z)) and t["e"] and _menge_hinten(z)) >= 2:
+        ergebnis = []
+        for zeile in zeilen:
+            menge, rest = _lies_menge(zeile)
+            if ergebnis and menge is not None and (not rest or rest.rstrip(".").lower() in EINHEITEN) and _lies_menge(ergebnis[-1])[0] is None \
+                    and not HINTEN.match(ergebnis[-1]) and not KOPF_Z.match(ergebnis[-1]):
+                ergebnis[-1] += " " + zeile
+            else:
+                ergebnis.append(zeile)
+        return ergebnis
     ergebnis, i = [], 0
     while i < len(zeilen):
         menge, rest = _lies_menge(zeilen[i])
@@ -337,6 +362,10 @@ def aus_text(roh, quelle=""):
     gesamt = re.search(r"(?:gesamtzeit|zubereitungszeit|dauer|zeit)\W{0,4}(?:ca\.?\s*)?(\d+)\s*min", roh, re.I)
     zeilen = _verbinde_mengen(zeilen)
     titel, zutaten, schritte, teil, gruppe = "", [], [], None, ""
+    kcal = re.search(r"(\d{2,4})\s*kcal", roh, re.I)
+    if not gesamt:
+        gesamt = next((t for z in zeilen if (t := re.fullmatch(r"\W*(\d{1,3})\s*min(?:\.|uten)?", z, re.I))), None)
+    zeilen = [z for z in zeilen if not re.fullmatch(r"\W*\d+\s*(?:min(?:\.|uten)?|kcal)", z, re.I)]
     for zeile in zeilen:
         if KOPF_Z.match(zeile) and (len(zeile) < 60):
             teil = "z"
@@ -380,5 +409,5 @@ def aus_text(roh, quelle=""):
             schritte.append(" ".join(block))
     if not zutaten and not schritte:
         raise ValueError("Im Text wurden weder Zutaten noch Schritte erkannt.")
-    return pruefe({"titel": titel, "portionen": portionen[1] if portionen else None, "zeit": gesamt[1] if gesamt else None,
+    return pruefe({"titel": titel, "portionen": portionen[1] if portionen else None, "zeit": gesamt[1] if gesamt else None, "kcal": kcal[1] if kcal else None,
                    "zutaten": zutaten, "schritte": schritte, "quelle": quelle})
