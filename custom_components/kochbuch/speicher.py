@@ -55,6 +55,8 @@ class Speicher:
     def ansicht(self) -> dict:
         return {"rezepte": list(self.daten["rezepte"].values()), "ordner": self.daten["ordner"], "merkliste": self.daten["merkliste"],
                 **{k: self.daten[k] for k in ("plan", "personen", "abneigungen", "vorlieben", "ideen", "erledigt", "extra", "filter_aus", "filter_dazu", "filiale")},
+                "abgelehnt": [{"id": a, "titel": a} if isinstance(a, str) else {"id": a["id"], "titel": a["titel"]}
+                              for a in reversed(self.daten["abgelehnt"]) if not (isinstance(a, str) and a.startswith("http"))],
                 "angebote_stand": self.angebote["stand"], "angebote_fehler": self.angebote["fehler"]}
 
     async def _schreiben(self, neu: dict) -> None:
@@ -114,7 +116,8 @@ class Speicher:
         await self._bilder_aufraeumen(weg)
 
     async def _bilder_aufraeumen(self, weg: list) -> None:
-        benutzt = {r.get("bild") for r in [*self.daten["rezepte"].values(), *self.daten["papierkorb"], *self.daten["ideen"]]}
+        benutzt = {r.get("bild") for r in [*self.daten["rezepte"].values(), *self.daten["papierkorb"], *self.daten["ideen"],
+                                           *(a["idee"] for a in self.daten["abgelehnt"] if isinstance(a, dict) and a.get("idee"))]}
         for alt in weg:
             if BILD_ID.match(alt.get("bild") or "") and alt["bild"] not in benutzt:
                 await self.hass.async_add_executor_job(lambda n=alt["bild"]: (self.ordner_bilder / n).unlink(missing_ok=True))
@@ -232,7 +235,8 @@ class Speicher:
             neu = deepcopy(self.daten)
             alte, liste = neu["ideen"], []
             bekannt = {r["titel"].casefold() for r in neu["rezepte"].values()} | {r["quelle"] for r in neu["rezepte"].values() if r["quelle"]}
-            bekannt |= set(neu["abgelehnt"])
+            for a in neu["abgelehnt"]:
+                bekannt |= {a} if isinstance(a, str) else {a["titel"].casefold(), a["quelle"]} - {""}
             for roh in ideen[:12]:
                 eintrag = pruefe(roh)
                 worte = [w.casefold() for z in eintrag["zutaten"] for w in re.split(r"[^\wäöüß]+", z["name"])]
@@ -263,9 +267,27 @@ class Speicher:
             weg = [i for i in neu["ideen"] if i["id"] == nummer]
             neu["ideen"] = [i for i in neu["ideen"] if i["id"] != nummer]
             for idee in weg:
-                neu["abgelehnt"] = [*neu["abgelehnt"], idee["titel"].casefold(), *([idee["quelle"]] if idee["quelle"] else [])][-600:]
+                neu["abgelehnt"] = [*neu["abgelehnt"], {"id": idee["id"], "titel": idee["titel"], "quelle": idee["quelle"], "idee": idee}][-300:]
+            # Die letzten 30 bleiben vollständig, damit man sie zurückholen kann. Von älteren genügt der Name.
+            for alt in neu["abgelehnt"][:-30]:
+                if isinstance(alt, dict) and alt.get("idee"):
+                    weg.append(alt.pop("idee"))
             await self._schreiben(neu)
         await self._bilder_aufraeumen(weg)
+
+    async def idee_erlauben(self, nummer: str) -> bool:
+        """Ablehnung zurücknehmen. True, wenn der Vorschlag gleich wieder bei den Ideen steht."""
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            eintrag = next((a for a in neu["abgelehnt"] if (a if isinstance(a, str) else a["id"]) == nummer), None)
+            if eintrag is None:
+                raise ValueError("Das Gericht steht nicht mehr auf der Liste.")
+            neu["abgelehnt"].remove(eintrag)
+            idee = eintrag.get("idee") if isinstance(eintrag, dict) else None
+            if idee:
+                neu["ideen"].append(idee)
+            await self._schreiben(neu)
+        return bool(idee)
 
     async def bild_sichern(self, daten: bytes) -> str:
         art = bildart(daten)

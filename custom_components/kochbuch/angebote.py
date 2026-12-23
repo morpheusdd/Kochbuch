@@ -14,6 +14,18 @@ FILIALEN = "https://filiale.kaufland.de/.klstorefinder.json"
 ESSEN = re.compile(r"gemüse|fleisch|fisch|molkerei|tiefkühl|feinkost|grundnahrung", re.I)
 KEIN_ESSEN = re.compile(r"drogerie|tiernahrung|elektro|büro|medien|haus|bekleidung|auto|spiel|textil|styling|pflege|weihnachtsbaum|heimwerker|stylisch|spirituosen|getränke|kaffee|blumen", re.I)
 
+# Angebote ab nächster Woche kommen ohne Warengruppe. Dann entscheidet der Name; was nicht erkennbar Essen ist, bleibt weg.
+FREMD = re.compile(r"[®»«]|feuerwerk|rakete|batterie|schüssel|servier|leuchte|gerät|messer|spiel|bräter|pfannenset|futter|katze|hund", re.I)
+PFLANZE = re.compile(r"pflanzen?\b|topfpflanze|strauß|(?<!sonnen)blume(?!nkohl)|orchidee|stern oder|weihnachtsstern|weihnachtliche|rosen\b|tanne|tulpe|amaryllis|gesteck|arrangement", re.I)
+RATEN = [(name, re.compile(muster, re.I)) for name, muster in (
+    ("Tiefkühlkost", r"\biglo\b|frosta|tiefk|pommes|steinofen|\btk\b|gemüsepfanne|rahmspinat|fischstäbchen"),
+    ("Fisch", r"lachs(?!schinken)|forelle|fischfilet|garnele|kabeljau|matjes|hering|thunfisch|seelachs|dorade|zander"),
+    ("Fleisch, Geflügel, Wurst", r"purland|wertschätze|wiesenhof|fleisch|hähnchen|\bputen?|rinder|schwein|steak|schnitzel|gulasch|roulade|kotelett|wurst|würst|schinken|salami|kasseler|braten|\bente\b|\bgans\b|leberkäse|frikadelle|hacksteak|\bmett\b"),
+    ("Molkereiprodukte, Fette", r"käse|gouda|mozzarella|emmentaler|butter|milch|sahne|schmand|joghurt|quark|\bfeta|crème|frische? eier|\beier\b|margarine|parmesan"),
+    ("Grundnahrungsmittel", r"nudel|pasta\b|\breis\b|mehl\b|spaghetti|barilla|speiseöl|olivenöl|sonnenblumenöl|rapsöl|ketchup|brot\b|toast|sauce|soße|linsen|knödel|klöße|gnocchi|passata"),
+    ("Obst, Gemüse, Pflanzen", r"kartoffel|tomate|gurke|paprika|möhre|karotte|zwiebel|salat|kohl\b|kohlrabi|brokkoli|zucchini|champignon|pilze|äpfel|apfel|birne|traube|orange|clementine|mandarine|banane|beere|zitrone|spargel|lauch|porree|sellerie|avocado|mango|melone|kiwi|spinat|kürbis|aubergine|\bmais\b|bohnen|ananas|knoblauch"),
+)]
+
 
 def _datum(*werte):
     for wert in werte:
@@ -69,13 +81,18 @@ def lies_angebote(html: str) -> list[dict]:
                 preis = _preis(a.get("price"), a.get("formattedPrice"))
                 von = _datum(a.get("salesFrom"), a.get("dateFrom"), gruppe.get("dateFrom"), zyklus.get("dateFrom"))
                 bis = _datum(a.get("salesTo"), a.get("dateTo"), gruppe.get("dateTo"), zyklus.get("dateTo"))
+                gruppenname = name
+                if not ESSEN.search(name):
+                    gruppenname = "" if FREMD.search(titel) else next((g for g, muster in RATEN if muster.search(titel)), "")
+                if not gruppenname or PFLANZE.search(titel):
+                    continue
                 schluessel = (titel, preis, von, bis)
                 if not titel or preis is None or not bis or schluessel in gesehen:
                     continue
                 gesehen.add(schluessel)
                 ergebnis.append({"t": re.sub(r"\s+", " ", titel)[:120], "a": re.sub(r"\s+", " ", artikel or marke)[:120], "p": preis,
                                  "alt": _preis(a.get("formattedOldPrice"), a.get("oldPrice")),
-                                 "e": re.sub(r"\s+", " ", str(a.get("unit") or ""))[:40], "g": name[:60], "von": von, "bis": bis})
+                                 "e": re.sub(r"\s+", " ", str(a.get("unit") or ""))[:40], "g": gruppenname[:60], "von": von, "bis": bis})
     if not ergebnis:
         raise ValueError("Die Kaufland-Seite ließ sich nicht auslesen. Vielleicht hat sich ihr Aufbau geändert.")
     return ergebnis

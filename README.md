@@ -2,6 +2,12 @@
 
 Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
+## Neu in 0.5.0
+
+- Angebote auf eigener Seite (Plan → Angebote) mit Warengruppen, Angebotspreis, altem Preis und Ersparnis
+- Seite „Geschmack“: Lieblingszutaten, ungeliebte Zutaten, Lieblingsgerichte und abgelehnte Vorschläge ansehen und ändern
+- Angebote der nächsten Woche werden auch ohne Warengruppe erkannt, Feuerwerk und Deko bleiben draußen
+
 ## Neu in 0.4.0
 
 - Kaufland-Angebote der gewählten Filiale: Hinweise am Gericht, bei den Vorschlägen und auf der Einkaufsliste mit Zeitraum (auch Kurzaktionen wie „nur Sa“), nur Lebensmittel (inoffiziell, liest die öffentliche Angebotsseite zweimal täglich)

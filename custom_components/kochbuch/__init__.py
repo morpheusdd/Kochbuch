@@ -104,7 +104,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         return {"rezepte": [{k: r[k] for k in ("id", "titel", "zeit", "favorit", "ordner", "mahlzeit", "ernaehrung", "kategorie", "quelle")} for r in d["rezepte"].values()],
                 "plan": d["plan"], "personen": d["personen"], "abneigungen": d["abneigungen"], "vorlieben": d["vorlieben"], "filiale": d["filiale"],
                 "angebote": [f"{a['t']} {a['p']} EUR {a['e']} ({a['von']} bis {a['bis']})" for a in _speicher(hass).angebote["liste"] if re.search(r"fleisch|gefl|fisch|gem|molkerei", a["g"], re.I)][:250],
-                "abgelehnt": d["abgelehnt"],
+                "abgelehnt": [a if isinstance(a, str) else a["titel"] for a in d["abgelehnt"]],
                 "ideen": [i["titel"] for i in d["ideen"]], "merkliste": d["merkliste"]}
 
     hass.services.async_register(DOMAIN, "ideen_setzen", ideen_setzen, IDEEN_SCHEMA, SupportsResponse.OPTIONAL)
@@ -292,6 +292,8 @@ async def ws_aktion(hass, connection, msg):
             ergebnis = await speicher.haken(str(daten.get("schluessel") or ""), daten.get("an") is True)
         elif aktion == "extra":
             ergebnis = await speicher.extra(str(daten.get("name") or ""), daten.get("weg") is True)
+        elif aktion == "idee_erlauben":
+            ergebnis = await speicher.idee_erlauben(nummer)
         elif aktion == "idee_uebernehmen":
             ergebnis = await speicher.idee_uebernehmen(nummer)
         elif aktion == "idee_ablehnen":

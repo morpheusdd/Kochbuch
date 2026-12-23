@@ -21,6 +21,14 @@ class Angebote(unittest.TestCase):
         self.assertEqual([(x["a"], x["p"], x["alt"], x["von"]) for x in l],
                          [("Rinderhackfleisch vom Jungbullen", 1.19, 1.59, "2026-12-21"), ("Dtsch. Möhren {frisch}", .99, None, "2026-12-28")])
 
+    def test_naechste_woche(self):
+        o = lambda t, s="": {"title": t, "subtitle": s, "price": 2, "dateFrom": "2026-12-28", "dateTo": "2027-01-02"}
+        d = {"component": "OfferTemplate", "props": {"offerData": {"cycles": [{"categories": [{"displayName": "Nächste Woche", "offers": [
+            o("IGLO", "Fischstäbchen"), o("K-PURLAND", "Rinderhackfleisch"), o("Dtsch. Speisekartoffeln"), o("BARILLA", "Pasta"),
+            o("WECO", "Raketen »Dimension«"), o("Salatschüssel"), o("SILVERCREST® Raclette-Grill"), o("Weihnachtsstern"), o("Partycontainer")]}]}]}}}
+        l = a.lies_angebote("<script>window.SSR['y'] = " + json.dumps(d) + "</script>")
+        self.assertEqual([(x["a"], x["g"][:5]) for x in l], [("Fischstäbchen", "Tiefk"), ("Rinderhackfleisch", "Fleis"), ("Dtsch. Speisekartoffeln", "Obst,"), ("Pasta", "Grund")])
+
     def test_kaputt(self):
         with self.assertRaises(ValueError):
             a.lies_angebote("<html>Wartung</html>")
