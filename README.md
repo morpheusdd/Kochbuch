@@ -14,7 +14,7 @@ Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
 ## Installation
 
-1. HACS öffnen, oben rechts **Benutzerdefinierte Repositories** wählen
+1. **Einstellungen → Marketplace** öffnen (früher HACS) und **Benutzerdefinierte Repositories** wählen
 2. `https://github.com/morpheusdd/kochbuch` mit dem Typ **Integration** hinzufügen
 3. **Kochbuch** herunterladen und Home Assistant neu starten
 4. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** „Kochbuch“ auswählen
