@@ -72,6 +72,8 @@ async def rezept_von(hass: HomeAssistant, adresse: str) -> dict:
     host = (urlsplit(adresse).hostname or "").lower()
     if any(host == s or host.endswith("." + s) for s in SOZIAL):
         raise KeinRezept("Links aus sozialen Netzwerken kann das Kochbuch noch nicht selbst auslesen. Kopiere die Beschreibung und füge sie unter „Text“ ein.")
+    if host == "choosy.de" or host.endswith(".choosy.de"):
+        raise KeinRezept("Choosy lässt automatisches Auslesen nicht zu. Öffne den Link im Browser, markiere und kopiere das Rezept und füge es unter „Text“ ein.")
     daten, ziel, zeichensatz = await _hole(hass, adresse, MAX_SEITE)
     try:
         html = daten.decode(zeichensatz or "utf-8", "replace")

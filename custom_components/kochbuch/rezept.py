@@ -310,6 +310,22 @@ KOPF_Z = re.compile(r"^\W*(?:zutaten|ingredients|du brauchst|ihr braucht|das bra
 KOPF_S = re.compile(r"^\W*(?:zubereitung|anleitung|so geht'?s|so geht’s|und so geht|instructions|schritte|rezept)\b.{0,25}$", re.I)
 
 
+def _verbinde_mengen(zeilen):
+    """Von Webseiten kopiert stehen Menge und Zutat oft in getrennten Zeilen: „500 g“, dann „Mehl“."""
+    ergebnis, i = [], 0
+    while i < len(zeilen):
+        menge, rest = _lies_menge(zeilen[i])
+        nur_menge = menge is not None and (not rest or rest.rstrip(".").lower() in EINHEITEN)
+        if nur_menge and i + 1 < len(zeilen) and len(zeilen[i + 1]) < 60 and _lies_menge(zeilen[i + 1])[0] is None \
+                and not KOPF_S.match(zeilen[i + 1]) and not KOPF_Z.match(zeilen[i + 1]) and ergebnis:
+            ergebnis.append(f"{zeilen[i]} {zeilen[i + 1]}")
+            i += 2
+        else:
+            ergebnis.append(zeilen[i])
+            i += 1
+    return ergebnis
+
+
 def aus_text(roh, quelle=""):
     """Rezept aus eingefügtem Text lesen, zum Beispiel einer Instagram-Beschreibung."""
     roh = unescape(str(roh or ""))[:30000]
@@ -319,6 +335,7 @@ def aus_text(roh, quelle=""):
         raise ValueError("Es wurde kein Text eingefügt.")
     portionen = re.search(r"(\d+)\s*(?:Portion(?:en)?|Person(?:en)?|Stück\b)", roh, re.I)
     gesamt = re.search(r"(?:gesamtzeit|zubereitungszeit|dauer|zeit)\W{0,4}(?:ca\.?\s*)?(\d+)\s*min", roh, re.I)
+    zeilen = _verbinde_mengen(zeilen)
     titel, zutaten, schritte, teil, gruppe = "", [], [], None, ""
     for zeile in zeilen:
         if KOPF_Z.match(zeile) and (len(zeile) < 60):

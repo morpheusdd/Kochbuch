@@ -84,6 +84,34 @@
           "description": "Adresse der Rezeptseite."
         }
       }
+    },
+    "ideen_setzen": {
+      "name": "Vorschläge eintragen",
+      "description": "Ersetzt die neuen Ideen im Essensplan.",
+      "fields": {
+        "ideen": {
+          "name": "Ideen",
+          "description": "Liste von Rezepten, je mit Titel, Zutaten, Schritten, Quelle und Grund."
+        }
+      }
+    },
+    "plan_lesen": {
+      "name": "Essensplan lesen",
+      "description": "Gibt die geplanten Gerichte je Tag mit Direktlink zurück.",
+      "fields": {
+        "von": {
+          "name": "Von",
+          "description": "Erster Tag, sonst heute."
+        },
+        "tage": {
+          "name": "Tage",
+          "description": "Anzahl der Tage."
+        }
+      }
+    },
+    "uebersicht": {
+      "name": "Übersicht lesen",
+      "description": "Kurzfassung von Rezepten, Plan und Vorlieben."
     }
   }
 }

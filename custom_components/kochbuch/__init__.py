@@ -1,6 +1,7 @@
 """Kochbuch: gemeinsame Rezeptsammlung mit Kochmodus für Home Assistant."""
 from __future__ import annotations
 
+from datetime import timedelta
 import logging
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from homeassistant.core import Event, HomeAssistant, ServiceCall, SupportsRespon
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MAX_BILD, SIGNAL, VERSION
 from .netz import KeinRezept, bild_von, finde_link, rezept_von
@@ -41,6 +43,8 @@ REZEPT_SCHEMA = vol.Schema({
     vol.Optional("notiz"): cv.string,
     vol.Optional("bild_url"): cv.string,
 })
+IDEEN_SCHEMA = vol.Schema({vol.Required("ideen"): vol.All(cv.ensure_list, [dict])})
+PLAN_SCHEMA = vol.Schema({vol.Optional("von"): cv.date, vol.Optional("tage", default=7): vol.All(vol.Coerce(int), vol.Range(min=1, max=60))})
 LINK_SCHEMA = vol.Schema({vol.Required("url"): cv.string})
 
 
@@ -67,6 +71,41 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             raise HomeAssistantError(str(fehler)) from fehler
 
     hass.services.async_register(DOMAIN, "rezept_anlegen", rezept_anlegen, REZEPT_SCHEMA, SupportsResponse.OPTIONAL)
+    async def ideen_setzen(call: ServiceCall) -> dict:
+        """Wöchentliche Vorschläge eintragen, zum Beispiel durch Claude."""
+        speicher, ideen = _speicher(hass), []
+        for roh in call.data["ideen"][:12]:
+            ideen.append(await mit_bild(hass, speicher, dict(roh)))
+        try:
+            return {"eingetragen": await speicher.ideen_setzen(ideen)}
+        except ValueError as fehler:
+            raise HomeAssistantError(str(fehler)) from fehler
+
+    async def plan_lesen(call: ServiceCall) -> dict:
+        """Geplante Gerichte je Tag mit Direktlink, etwa für den Family Hub."""
+        speicher = _speicher(hass)
+        start = call.data.get("von") or dt_util.now().date()
+        tage = []
+        for i in range(call.data["tage"]):
+            tag = (start + timedelta(days=i)).isoformat()
+            eintrag = speicher.daten["plan"].get(tag)
+            rezept = speicher.daten["rezepte"].get(eintrag["rezept"]) if eintrag else None
+            tage.append({"datum": tag, "titel": rezept["titel"] if rezept else eintrag["titel"] if eintrag else "",
+                         "portionen": eintrag["portionen"] if eintrag else None,
+                         "pfad": f"/kochbuch/kochen/{rezept['id']}" if rezept else "",
+                         "bild": f"/api/kochbuch/bild/{rezept['bild']}" if rezept and rezept["bild"] else ""})
+        return {"tage": tage}
+
+    async def uebersicht(call: ServiceCall) -> dict:
+        """Kurzfassung für passende Vorschläge: was es gibt, was beliebt ist und was nicht."""
+        d = _speicher(hass).daten
+        return {"rezepte": [{k: r[k] for k in ("id", "titel", "zeit", "favorit", "ordner", "mahlzeit", "ernaehrung", "kategorie", "quelle")} for r in d["rezepte"].values()],
+                "plan": d["plan"], "personen": d["personen"], "abneigungen": d["abneigungen"], "abgelehnt": d["abgelehnt"],
+                "ideen": [i["titel"] for i in d["ideen"]], "merkliste": d["merkliste"]}
+
+    hass.services.async_register(DOMAIN, "ideen_setzen", ideen_setzen, IDEEN_SCHEMA, SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "plan_lesen", plan_lesen, PLAN_SCHEMA, SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "uebersicht", uebersicht, vol.Schema({}), SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "link_speichern", link_speichern, LINK_SCHEMA, SupportsResponse.OPTIONAL)
     return True
 
@@ -109,15 +148,19 @@ def _speicher(hass: HomeAssistant) -> Speicher:
     return speicher
 
 
-async def sichern_mit_bild(hass: HomeAssistant, speicher: Speicher, roh: dict) -> dict:
-    """Rezept speichern. Ein Bild aus dem Netz wird lokal abgelegt; klappt das nicht, bleibt das Rezept ohne Bild."""
+async def mit_bild(hass: HomeAssistant, speicher: Speicher, roh: dict) -> dict:
+    """Ein Bild aus dem Netz lokal ablegen. Klappt das nicht, bleibt das Rezept ohne Bild."""
     adresse = str(roh.pop("bild_url", "") or "")
     if adresse and not roh.get("bild"):
         try:
             roh["bild"] = await speicher.bild_sichern(await bild_von(hass, adresse))
         except ValueError as fehler:
             _LOGGER.info("Bild nicht übernommen: %s", fehler)
-    return await speicher.sichern(roh)
+    return roh
+
+
+async def sichern_mit_bild(hass: HomeAssistant, speicher: Speicher, roh: dict) -> dict:
+    return await speicher.sichern(await mit_bild(hass, speicher, roh))
 
 
 async def link_uebernehmen(hass: HomeAssistant, speicher: Speicher, eingabe: str) -> dict:
@@ -194,6 +237,18 @@ async def ws_aktion(hass, connection, msg):
             if not link:
                 raise ValueError("Darin steckt kein Link.")
             ergebnis = await speicher.merken(link, str(daten.get("titel") or ""), str(daten.get("grund") or ""))
+        elif aktion == "plan":
+            ergebnis = await speicher.planen(dict(daten.get("eintraege") or {}))
+        elif aktion == "einstellen":
+            ergebnis = await speicher.einstellen(daten)
+        elif aktion == "haken":
+            ergebnis = await speicher.haken(str(daten.get("schluessel") or ""), daten.get("an") is True)
+        elif aktion == "extra":
+            ergebnis = await speicher.extra(str(daten.get("name") or ""), daten.get("weg") is True)
+        elif aktion == "idee_uebernehmen":
+            ergebnis = await speicher.idee_uebernehmen(nummer)
+        elif aktion == "idee_ablehnen":
+            ergebnis = await speicher.idee_ablehnen(nummer)
         elif aktion == "vergessen":
             ergebnis = await speicher.vergessen(nummer)
         else:

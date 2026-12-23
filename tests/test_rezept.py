@@ -84,6 +84,12 @@ Zubereitung:
         e = r.aus_text("Pfannkuchen\n250 g Mehl\n500 ml Milch\n3 Eier\nAlles zu einem glatten Teig verrühren und in der Pfanne ausbacken.")
         self.assertEqual((len(e["zutaten"]), len(e["schritte"])), (3, 1))
 
+    def test_text_getrennte_zeilen(self):
+        e = r.aus_text("Leberkäse-Auflauf\n4 Portionen\nZutaten\n500 g\nKartoffeln\n2\nZwiebeln\n200 ml\nSahne\nSalz\nZubereitung\n1. Kartoffeln kochen.\n2. Alles 30 Minuten backen.")
+        self.assertEqual([(z["menge"], z["einheit"], z["name"]) for z in e["zutaten"]],
+                         [(500, "g", "Kartoffeln"), (2, "", "Zwiebeln"), (200, "ml", "Sahne"), (None, "", "Salz")])
+        self.assertEqual(len(e["schritte"]), 2)
+
     def test_pruefe(self):
         with self.assertRaises(ValueError):
             r.pruefe({"titel": "  "})

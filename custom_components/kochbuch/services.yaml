@@ -17,3 +17,11 @@ rezept_anlegen:
 link_speichern:
   fields:
     url: {required: true, selector: {text: {type: url}}}
+ideen_setzen:
+  fields:
+    ideen: {required: true, example: '[{"titel": "Shakshuka", "zutaten": ["6 Eier"], "schritte": ["Braten."], "grund": "Schnell"}]', selector: {object: }}
+plan_lesen:
+  fields:
+    von: {selector: {date: }}
+    tage: {default: 7, selector: {number: {min: 1, max: 60, mode: box}}}
+uebersicht:

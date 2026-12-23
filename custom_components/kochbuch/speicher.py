@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+from datetime import date, timedelta
 from pathlib import Path
 import re
 import uuid
@@ -13,7 +14,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MAX_BILD, SIGNAL
-from .rezept import pruefe, text
+from .rezept import pruefe, text, zahl
 
 BILD_ID = re.compile(r"^[0-9a-f]{32}\.(?:jpg|png|webp)$")
 STANDARD_ORDNER = ["Abendessen", "Brot & Brötchen", "Eis", "Frühstück"]
@@ -36,7 +37,8 @@ class Speicher:
         self.store = Store(hass, 1, DOMAIN)
         self.lock = asyncio.Lock()
         self.ordner_bilder = Path(hass.config.path(DOMAIN, "bilder"))
-        self.daten = {"rezepte": {}, "ordner": list(STANDARD_ORDNER), "merkliste": [], "papierkorb": []}
+        self.daten = {"rezepte": {}, "ordner": list(STANDARD_ORDNER), "merkliste": [], "papierkorb": [],
+                      "plan": {}, "personen": 4, "abneigungen": [], "ideen": [], "abgelehnt": [], "erledigt": [], "extra": []}
 
     async def laden(self) -> None:
         gespeichert = await self.store.async_load()
@@ -45,7 +47,8 @@ class Speicher:
         await self.hass.async_add_executor_job(lambda: self.ordner_bilder.mkdir(parents=True, exist_ok=True))
 
     def ansicht(self) -> dict:
-        return {"rezepte": list(self.daten["rezepte"].values()), "ordner": self.daten["ordner"], "merkliste": self.daten["merkliste"]}
+        return {"rezepte": list(self.daten["rezepte"].values()), "ordner": self.daten["ordner"], "merkliste": self.daten["merkliste"],
+                **{k: self.daten[k] for k in ("plan", "personen", "abneigungen", "ideen", "erledigt", "extra")}}
 
     async def _schreiben(self, neu: dict) -> None:
         await self.store.async_save(neu)
@@ -101,7 +104,10 @@ class Speicher:
             weg = neu["papierkorb"][:-50]
             neu["papierkorb"] = neu["papierkorb"][-50:]
             await self._schreiben(neu)
-        benutzt = {r.get("bild") for r in [*self.daten["rezepte"].values(), *self.daten["papierkorb"]]}
+        await self._bilder_aufraeumen(weg)
+
+    async def _bilder_aufraeumen(self, weg: list) -> None:
+        benutzt = {r.get("bild") for r in [*self.daten["rezepte"].values(), *self.daten["papierkorb"], *self.daten["ideen"]]}
         for alt in weg:
             if BILD_ID.match(alt.get("bild") or "") and alt["bild"] not in benutzt:
                 await self.hass.async_add_executor_job(lambda n=alt["bild"]: (self.ordner_bilder / n).unlink(missing_ok=True))
@@ -145,6 +151,93 @@ class Speicher:
             neu = deepcopy(self.daten)
             neu["merkliste"] = [m for m in neu["merkliste"] if m["id"] != nummer]
             await self._schreiben(neu)
+
+    async def planen(self, eintraege: dict) -> None:
+        """Tage setzen oder leeren: {"2026-12-24": {"rezept": id, "portionen": 4}} oder {"2026-12-24": None}."""
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            for tag, wert in list(eintraege.items())[:60]:
+                date.fromisoformat(tag)
+                if not wert:
+                    neu["plan"].pop(tag, None)
+                    continue
+                rezept = neu["rezepte"].get(str(wert.get("rezept") or ""))
+                titel = rezept["titel"] if rezept else text(wert.get("titel"), 160).replace("\n", " ")
+                if not titel:
+                    raise ValueError("Dieses Rezept gibt es nicht mehr.")
+                neu["plan"][tag] = {"rezept": rezept["id"] if rezept else "", "titel": titel,
+                                    "portionen": zahl(wert.get("portionen"), .5, 100) or neu["personen"]}
+            grenze = (dt_util.now().date() - timedelta(days=400)).isoformat()
+            neu["plan"] = {t: w for t, w in sorted(neu["plan"].items()) if t >= grenze}
+            await self._schreiben(neu)
+
+    async def einstellen(self, felder: dict) -> None:
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            if "personen" in felder:
+                neu["personen"] = zahl(felder["personen"], 1, 50) or 4
+            if "abneigungen" in felder:
+                neu["abneigungen"] = list(dict.fromkeys(n for n in (text(x, 60) for x in list(felder["abneigungen"])[:60]) if n))
+            await self._schreiben(neu)
+
+    async def haken(self, schluessel: str, an: bool) -> None:
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            neu["erledigt"] = [s for s in neu["erledigt"] if s != schluessel]
+            if an:
+                neu["erledigt"] = [*neu["erledigt"], str(schluessel)[:300]][-800:]
+            await self._schreiben(neu)
+
+    async def extra(self, name: str, weg: bool = False) -> None:
+        name = text(name, 120).replace("\n", " ")
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            neu["extra"] = [e for e in neu["extra"] if e != name]
+            if name and not weg:
+                neu["extra"] = [*neu["extra"], name][-200:]
+            neu["erledigt"] = [s for s in neu["erledigt"] if s != "+" + name]
+            await self._schreiben(neu)
+
+    async def ideen_setzen(self, ideen: list) -> int:
+        """Neue Vorschläge ersetzen die alten. Abgelehntes, Vorhandenes und ungeliebte Zutaten fallen heraus."""
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            alte, liste = neu["ideen"], []
+            bekannt = {r["titel"].casefold() for r in neu["rezepte"].values()} | {r["quelle"] for r in neu["rezepte"].values() if r["quelle"]}
+            bekannt |= set(neu["abgelehnt"])
+            for roh in ideen[:12]:
+                eintrag = pruefe(roh)
+                worte = [w.casefold() for z in eintrag["zutaten"] for w in re.split(r"[^\wäöüß]+", z["name"])]
+                if eintrag["titel"].casefold() in bekannt or (eintrag["quelle"] and eintrag["quelle"] in bekannt) \
+                        or any(w.startswith(a.casefold()) for a in neu["abneigungen"] for w in worte):
+                    continue
+                bild = str(roh.get("bild") or "")
+                liste.append({**eintrag, "id": uuid.uuid4().hex[:12], "bild": bild if BILD_ID.match(bild) else "", "grund": text(roh.get("grund"), 160)})
+            neu["ideen"] = liste
+            await self._schreiben(neu)
+        await self._bilder_aufraeumen(alte)
+        return len(liste)
+
+    async def idee_uebernehmen(self, nummer: str) -> dict:
+        idee = next((i for i in self.daten["ideen"] if i["id"] == nummer), None)
+        if idee is None:
+            raise ValueError("Diesen Vorschlag gibt es nicht mehr.")
+        eintrag = await self.sichern({k: v for k, v in idee.items() if k not in ("id", "grund")})
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            neu["ideen"] = [i for i in neu["ideen"] if i["id"] != nummer]
+            await self._schreiben(neu)
+        return eintrag
+
+    async def idee_ablehnen(self, nummer: str) -> None:
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            weg = [i for i in neu["ideen"] if i["id"] == nummer]
+            neu["ideen"] = [i for i in neu["ideen"] if i["id"] != nummer]
+            for idee in weg:
+                neu["abgelehnt"] = [*neu["abgelehnt"], idee["titel"].casefold(), *([idee["quelle"]] if idee["quelle"] else [])][-600:]
+            await self._schreiben(neu)
+        await self._bilder_aufraeumen(weg)
 
     async def bild_sichern(self, daten: bytes) -> str:
         art = bildart(daten)

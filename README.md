@@ -2,7 +2,16 @@
 
 Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
-## Funktionen in 0.1.0
+## Neu in 0.2.0
+
+- Essensplan von Donnerstag bis Mittwoch: Tage auswählen, Woche automatisch auffüllen, Portionen je Tag
+- Vorschläge aus dem eigenen Kochbuch (Lieblinge, Kochzeit, zuletzt gekocht) ohne ungeliebte Zutaten
+- Bereich für neue Ideen, die über die Aktion `kochbuch.ideen_setzen` eingetragen werden
+- Einkaufsliste aus dem Plan, übertragbar auf jede To-do-Liste in Home Assistant
+- Behoben: Fenster wie „Darstellung“ und „Filter“ waren in Safari (iPad, iPhone) zusammengedrückt
+- Text-Import versteht Mengen und Zutaten in getrennten Zeilen
+
+## Funktionen
 
 - Rezepte aus Links von Rezeptseiten einlesen, aus Text übernehmen oder von Hand anlegen
 - Mengen auf die gewünschte Zahl an Portionen umrechnen
@@ -33,11 +42,14 @@ Bilder sind über eine zufällige, nicht erratbare Adresse ohne Anmeldung abrufb
 ## Aktionen
 
 - `kochbuch.rezept_anlegen` speichert ein Rezept mit Zutaten und Schritten
+- `kochbuch.ideen_setzen` trägt neue Vorschläge ein
+- `kochbuch.plan_lesen` liefert den Essensplan mit Direktlinks, etwa für den Family Hub
+- `kochbuch.uebersicht` liefert Rezepte, Plan und Vorlieben in Kurzform
 - `kochbuch.link_speichern` liest einen Link ein oder legt ihn auf die Merkliste
 
 ## Noch nicht enthalten
 
-Essensplan, Einkaufsliste, Angebote, Auslesen von Fotos und Instagram-Beiträgen.
+Angebote, Auslesen von Fotos und Instagram-Beiträgen.
 
 ## Tests
 
