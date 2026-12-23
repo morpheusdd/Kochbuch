@@ -1,0 +1,89 @@
+{
+  "title": "Kochbuch",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Kochbuch",
+        "description": "Legt die gemeinsame Rezeptsammlung an und zeigt sie in der Seitenleiste."
+      }
+    },
+    "abort": {
+      "already_configured": "Kochbuch ist bereits eingerichtet.",
+      "single_instance_allowed": "Kochbuch ist bereits eingerichtet."
+    }
+  },
+  "services": {
+    "rezept_anlegen": {
+      "name": "Rezept anlegen",
+      "description": "Speichert ein neues Rezept im Kochbuch.",
+      "fields": {
+        "titel": {
+          "name": "Name",
+          "description": "Name des Gerichts."
+        },
+        "portionen": {
+          "name": "Portionen",
+          "description": "Für wie viele Personen die Mengen gelten."
+        },
+        "zeit": {
+          "name": "Zeit",
+          "description": "Gesamtzeit in Minuten."
+        },
+        "kcal": {
+          "name": "Kalorien",
+          "description": "Kalorien je Portion."
+        },
+        "zutaten": {
+          "name": "Zutaten",
+          "description": "Liste, je Zeile Menge, Einheit und Zutat."
+        },
+        "schritte": {
+          "name": "Schritte",
+          "description": "Liste der Arbeitsschritte."
+        },
+        "ordner": {
+          "name": "Ordner",
+          "description": "Fehlende Ordner werden angelegt."
+        },
+        "mahlzeit": {
+          "name": "Mahlzeit",
+          "description": "Zum Beispiel Hauptspeise."
+        },
+        "ernaehrung": {
+          "name": "Ernährung",
+          "description": "Zum Beispiel Vegetarisch."
+        },
+        "kategorie": {
+          "name": "Kategorie",
+          "description": "Zum Beispiel Auflauf / Ofen."
+        },
+        "eigenschaften": {
+          "name": "Eigenschaften",
+          "description": "Zum Beispiel Wenig Aufwand."
+        },
+        "quelle": {
+          "name": "Quelle",
+          "description": "Link zum Original."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Eigene Anmerkung."
+        },
+        "bild_url": {
+          "name": "Bildadresse",
+          "description": "Das Bild wird lokal gespeichert."
+        }
+      }
+    },
+    "link_speichern": {
+      "name": "Rezept-Link speichern",
+      "description": "Liest ein Rezept von einer Internetseite. Klappt das nicht, landet der Link auf der Merkliste.",
+      "fields": {
+        "url": {
+          "name": "Link",
+          "description": "Adresse der Rezeptseite."
+        }
+      }
+    }
+  }
+}

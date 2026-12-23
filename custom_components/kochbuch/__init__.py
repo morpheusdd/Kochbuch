@@ -1,0 +1,249 @@
+"""Kochbuch: gemeinsame Rezeptsammlung mit Kochmodus für Home Assistant."""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from aiohttp import web
+import voluptuous as vol
+
+from homeassistant.components import frontend, panel_custom, websocket_api
+from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Event, HomeAssistant, ServiceCall, SupportsResponse, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+from .const import DOMAIN, MAX_BILD, SIGNAL, VERSION
+from .netz import KeinRezept, bild_von, finde_link, rezept_von
+from .rezept import aus_text
+from .speicher import BILD_ID, Speicher
+
+_LOGGER = logging.getLogger(__name__)
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+FRONTEND = Path(__file__).parent / "frontend"
+
+LISTE = vol.All(cv.ensure_list, [cv.string])
+REZEPT_SCHEMA = vol.Schema({
+    vol.Required("titel"): cv.string,
+    vol.Optional("portionen"): vol.Coerce(float),
+    vol.Optional("zeit"): vol.Coerce(int),
+    vol.Optional("kcal"): vol.Coerce(int),
+    vol.Optional("zutaten"): vol.All(cv.ensure_list, [vol.Any(cv.string, dict)]),
+    vol.Optional("schritte"): vol.All(cv.ensure_list, [vol.Any(cv.string, dict)]),
+    vol.Optional("ordner"): LISTE,
+    vol.Optional("mahlzeit"): LISTE,
+    vol.Optional("ernaehrung"): LISTE,
+    vol.Optional("kategorie"): LISTE,
+    vol.Optional("eigenschaften"): LISTE,
+    vol.Optional("quelle"): cv.string,
+    vol.Optional("notiz"): cv.string,
+    vol.Optional("bild_url"): cv.string,
+})
+LINK_SCHEMA = vol.Schema({vol.Required("url"): cv.string})
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Teile registrieren, die sich nicht wieder abmelden lassen."""
+    hass.http.register_view(OberflaecheView())
+    hass.http.register_view(BildView())
+    hass.http.register_view(HochladenView())
+    for befehl in (ws_daten, ws_abo, ws_aktion):
+        websocket_api.async_register_command(hass, befehl)
+
+    async def rezept_anlegen(call: ServiceCall) -> dict:
+        try:
+            eintrag = await sichern_mit_bild(hass, _speicher(hass), dict(call.data))
+        except ValueError as fehler:
+            raise HomeAssistantError(str(fehler)) from fehler
+        return {"id": eintrag["id"], "titel": eintrag["titel"], "pfad": f"/kochbuch/rezept/{eintrag['id']}",
+                "zutaten": len(eintrag["zutaten"]), "schritte": len(eintrag["schritte"]), "bild": bool(eintrag["bild"])}
+
+    async def link_speichern(call: ServiceCall) -> dict:
+        try:
+            return await link_uebernehmen(hass, _speicher(hass), call.data["url"])
+        except ValueError as fehler:
+            raise HomeAssistantError(str(fehler)) from fehler
+
+    hass.services.async_register(DOMAIN, "rezept_anlegen", rezept_anlegen, REZEPT_SCHEMA, SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "link_speichern", link_speichern, LINK_SCHEMA, SupportsResponse.OPTIONAL)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    speicher = Speicher(hass)
+    await speicher.laden()
+    hass.data[DOMAIN] = speicher
+
+    async def geteilt(event: Event) -> None:
+        """„Teilen“ in der Home-Assistant-App: Link direkt übernehmen."""
+        link = finde_link(event.data.get("url")) or finde_link(event.data.get("text"))
+        if not link:
+            return
+        try:
+            await link_uebernehmen(hass, speicher, link)
+        except ValueError as fehler:
+            await speicher.merken(link, str(event.data.get("subject") or ""), str(fehler))
+
+    entry.async_on_unload(hass.bus.async_listen("mobile_app.share", geteilt))
+    await panel_custom.async_register_panel(
+        hass, frontend_url_path=DOMAIN, webcomponent_name="kochbuch-panel",
+        sidebar_title="Kochbuch", sidebar_icon="mdi:chef-hat",
+        module_url=f"/kochbuch-oberflaeche/kochbuch.js?v={VERSION}",
+        embed_iframe=False, require_admin=False,
+    )
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    frontend.async_remove_panel(hass, DOMAIN)
+    hass.data.pop(DOMAIN, None)
+    return True
+
+
+def _speicher(hass: HomeAssistant) -> Speicher:
+    speicher = hass.data.get(DOMAIN)
+    if speicher is None:
+        raise HomeAssistantError("Kochbuch ist nicht geladen.")
+    return speicher
+
+
+async def sichern_mit_bild(hass: HomeAssistant, speicher: Speicher, roh: dict) -> dict:
+    """Rezept speichern. Ein Bild aus dem Netz wird lokal abgelegt; klappt das nicht, bleibt das Rezept ohne Bild."""
+    adresse = str(roh.pop("bild_url", "") or "")
+    if adresse and not roh.get("bild"):
+        try:
+            roh["bild"] = await speicher.bild_sichern(await bild_von(hass, adresse))
+        except ValueError as fehler:
+            _LOGGER.info("Bild nicht übernommen: %s", fehler)
+    return await speicher.sichern(roh)
+
+
+async def link_uebernehmen(hass: HomeAssistant, speicher: Speicher, eingabe: str) -> dict:
+    """Rezept speichern oder den Link auf die Merkliste legen."""
+    link = finde_link(eingabe)
+    if not link:
+        raise ValueError("Darin steckt kein Link.")
+    vorhanden = next((r for r in speicher.daten["rezepte"].values() if r["quelle"] == link), None)
+    if vorhanden:
+        return {"gespeichert": True, "id": vorhanden["id"], "titel": vorhanden["titel"], "neu": False}
+    try:
+        eintrag = await sichern_mit_bild(hass, speicher, await rezept_von(hass, link))
+    except KeinRezept as fehler:
+        await speicher.merken(link, fehler.titel, str(fehler))
+        return {"gespeichert": False, "merkliste": True, "grund": str(fehler)}
+    return {"gespeichert": True, "id": eintrag["id"], "titel": eintrag["titel"], "neu": True}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "kochbuch/daten"})
+@callback
+def ws_daten(hass, connection, msg):
+    speicher = hass.data.get(DOMAIN)
+    if speicher is None:
+        connection.send_error(msg["id"], "not_loaded", "Kochbuch ist nicht geladen.")
+        return
+    connection.send_result(msg["id"], speicher.ansicht())
+
+
+@websocket_api.websocket_command({vol.Required("type"): "kochbuch/abo"})
+@callback
+def ws_abo(hass, connection, msg):
+    """Andere Geräte sofort über Änderungen informieren."""
+    @callback
+    def melden():
+        connection.send_message(websocket_api.event_message(msg["id"], {"geaendert": True}))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL, melden)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "kochbuch/aktion",
+    vol.Required("aktion"): str,
+    vol.Optional("daten", default={}): dict,
+})
+@websocket_api.async_response
+async def ws_aktion(hass, connection, msg):
+    speicher = hass.data.get(DOMAIN)
+    if speicher is None:
+        connection.send_error(msg["id"], "not_loaded", "Kochbuch ist nicht geladen.")
+        return
+    aktion, daten = msg["aktion"], msg["daten"]
+    nummer = str(daten.get("id") or "")
+    try:
+        if aktion == "link":
+            link = finde_link(daten.get("url"))
+            if not link:
+                raise ValueError("Bitte einen vollständigen Link einfügen, der mit https:// beginnt.")
+            ergebnis = await rezept_von(hass, link)
+        elif aktion == "text":
+            ergebnis = await hass.async_add_executor_job(aus_text, daten.get("text"), finde_link(daten.get("quelle")))
+        elif aktion == "sichern":
+            ergebnis = await sichern_mit_bild(hass, speicher, dict(daten))
+        elif aktion == "aendern":
+            ergebnis = await speicher.aendern(nummer, daten)
+        elif aktion == "loeschen":
+            ergebnis = await speicher.loeschen(nummer)
+        elif aktion == "wiederherstellen":
+            ergebnis = await speicher.wiederherstellen(nummer)
+        elif aktion == "ordner":
+            ergebnis = await speicher.ordner_setzen(list(daten.get("namen") or []), daten.get("umbenannt"))
+        elif aktion == "merken":
+            link = finde_link(daten.get("url"))
+            if not link:
+                raise ValueError("Darin steckt kein Link.")
+            ergebnis = await speicher.merken(link, str(daten.get("titel") or ""), str(daten.get("grund") or ""))
+        elif aktion == "vergessen":
+            ergebnis = await speicher.vergessen(nummer)
+        else:
+            raise ValueError("Unbekannte Aktion.")
+    except ValueError as fehler:
+        connection.send_error(msg["id"], "kein_rezept" if isinstance(fehler, KeinRezept) else "ungueltig", str(fehler))
+        return
+    connection.send_result(msg["id"], ergebnis)
+
+
+class OberflaecheView(HomeAssistantView):
+    """Die Oberfläche enthält keine Rezepte, deshalb ohne Anmeldung wie jede HA-Karte."""
+    url = "/kochbuch-oberflaeche/{datei}"
+    name = "kochbuch:oberflaeche"
+    requires_auth = False
+
+    async def get(self, request: web.Request, datei: str) -> web.StreamResponse:
+        if datei != "kochbuch.js":
+            raise web.HTTPNotFound
+        return web.FileResponse(FRONTEND / datei, headers={"Cache-Control": "no-cache", "Content-Type": "text/javascript; charset=utf-8"})
+
+
+class BildView(HomeAssistantView):
+    """Bilder über eine nicht erratbare Kennung, wie bei den Profilbildern von Home Assistant."""
+    url = "/api/kochbuch/bild/{name}"
+    name = "api:kochbuch:bild"
+    requires_auth = False
+
+    async def get(self, request: web.Request, name: str) -> web.StreamResponse:
+        speicher = request.app[KEY_HASS].data.get(DOMAIN)
+        if speicher is None or not BILD_ID.match(name):
+            raise web.HTTPNotFound
+        pfad = speicher.ordner_bilder / name
+        if not await speicher.hass.async_add_executor_job(pfad.is_file):
+            raise web.HTTPNotFound
+        return web.FileResponse(pfad, headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
+
+
+class HochladenView(HomeAssistantView):
+    url = "/api/kochbuch/bild"
+    name = "api:kochbuch:hochladen"
+
+    async def post(self, request: web.Request) -> web.Response:
+        speicher = request.app[KEY_HASS].data.get(DOMAIN)
+        if speicher is None:
+            return self.json_message("Kochbuch ist nicht geladen.", 503)
+        request._client_max_size = MAX_BILD + 1024  # noqa: SLF001 - wie bei anderen HA-Uploads
+        try:
+            return self.json({"bild": await speicher.bild_sichern(await request.read())})
+        except web.HTTPRequestEntityTooLarge:
+            return self.json_message("Das Bild ist zu groß.", 413)
+        except ValueError as fehler:
+            return self.json_message(str(fehler), 400)

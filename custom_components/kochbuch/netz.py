@@ -1,0 +1,88 @@
+"""Seiten und Bilder laden. Adressen im Heimnetz sind gesperrt."""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import re
+import socket
+from urllib.parse import urljoin, urlsplit
+
+import aiohttp
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .const import MAX_BILD, MAX_SEITE
+from .rezept import aus_html, seitentitel
+
+KOPF = {"User-Agent": "Mozilla/5.0 (compatible; HomeAssistant-Kochbuch)", "Accept-Language": "de-DE,de;q=0.9,en;q=0.5"}
+SOZIAL = ("instagram.com", "tiktok.com", "facebook.com", "youtube.com", "youtu.be", "pinterest.de", "pinterest.com", "pin.it")
+
+
+class KeinRezept(ValueError):
+    """Die Seite ist erreichbar, enthält aber kein lesbares Rezept."""
+
+    def __init__(self, meldung: str, titel: str = "") -> None:
+        super().__init__(meldung)
+        self.titel = titel
+
+
+def finde_link(inhalt: str) -> str:
+    treffer = re.search(r"https?://[^\s<>\"']+", str(inhalt or ""))
+    return treffer[0].rstrip(".,;)") if treffer else ""
+
+
+async def _pruefe_ziel(hass: HomeAssistant, adresse: str) -> None:
+    teile = urlsplit(adresse)
+    if teile.scheme not in ("http", "https") or not teile.hostname or teile.username:
+        raise ValueError("Bitte einen vollständigen Link einfügen, der mit https:// beginnt.")
+    try:
+        treffer = await hass.async_add_executor_job(socket.getaddrinfo, teile.hostname, None)
+    except (OSError, UnicodeError) as fehler:
+        raise ValueError("Diese Internetadresse wurde nicht gefunden.") from fehler
+    if not treffer or any(not ipaddress.ip_address(t[4][0].split("%")[0]).is_global for t in treffer):
+        raise ValueError("Adressen im Heimnetz sind hier nicht erlaubt.")
+
+
+async def _hole(hass: HomeAssistant, adresse: str, grenze: int) -> tuple[bytes, str, str | None]:
+    sitzung = async_get_clientsession(hass)
+    try:
+        async with asyncio.timeout(25):
+            for _ in range(6):
+                await _pruefe_ziel(hass, adresse)
+                async with sitzung.get(adresse, headers=KOPF, allow_redirects=False) as antwort:
+                    if antwort.status in (301, 302, 303, 307, 308) and antwort.headers.get("Location"):
+                        adresse = urljoin(adresse, antwort.headers["Location"])
+                        continue
+                    if antwort.status != 200:
+                        raise KeinRezept(f"Die Seite lässt sich nicht auslesen (Antwort {antwort.status}).")
+                    daten = bytearray()
+                    async for teil in antwort.content.iter_chunked(65536):
+                        daten += teil
+                        if len(daten) > grenze:
+                            raise ValueError("Die Datei hinter dem Link ist zu groß.")
+                    return bytes(daten), adresse, antwort.charset
+            raise ValueError("Der Link leitet zu oft weiter.")
+    except TimeoutError as fehler:
+        raise ValueError("Die Seite antwortet nicht. Bitte später noch einmal versuchen.") from fehler
+    except aiohttp.ClientError as fehler:
+        raise ValueError("Die Seite ist gerade nicht erreichbar.") from fehler
+
+
+async def rezept_von(hass: HomeAssistant, adresse: str) -> dict:
+    host = (urlsplit(adresse).hostname or "").lower()
+    if any(host == s or host.endswith("." + s) for s in SOZIAL):
+        raise KeinRezept("Links aus sozialen Netzwerken kann das Kochbuch noch nicht selbst auslesen. Kopiere die Beschreibung und füge sie unter „Text“ ein.")
+    daten, ziel, zeichensatz = await _hole(hass, adresse, MAX_SEITE)
+    try:
+        html = daten.decode(zeichensatz or "utf-8", "replace")
+    except LookupError:
+        html = daten.decode("utf-8", "replace")
+    ergebnis = await hass.async_add_executor_job(aus_html, html, ziel)
+    if ergebnis is None:
+        raise KeinRezept("Auf der Seite steht kein automatisch lesbares Rezept. Kopiere den Rezepttext und füge ihn unter „Text“ ein.", seitentitel(html))
+    ergebnis["quelle"] = adresse if len(adresse) <= len(ziel) else ziel
+    return ergebnis
+
+
+async def bild_von(hass: HomeAssistant, adresse: str) -> bytes:
+    return (await _hole(hass, adresse, MAX_BILD))[0]

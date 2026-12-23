@@ -1,0 +1,19 @@
+rezept_anlegen:
+  fields:
+    titel: {required: true, example: "Leberkäse-Auflauf", selector: {text: }}
+    portionen: {example: 4, selector: {number: {min: 1, max: 50, mode: box}}}
+    zeit: {example: 45, selector: {number: {min: 1, max: 1440, mode: box, unit_of_measurement: min}}}
+    kcal: {selector: {number: {min: 1, max: 5000, mode: box}}}
+    zutaten: {example: '["500 g Kartoffeln", "200 g Käse"]', selector: {object: }}
+    schritte: {example: '["Kartoffeln schälen.", "30 Minuten backen."]', selector: {object: }}
+    ordner: {example: '["Abendessen"]', selector: {object: }}
+    mahlzeit: {selector: {object: }}
+    ernaehrung: {selector: {object: }}
+    kategorie: {selector: {object: }}
+    eigenschaften: {selector: {object: }}
+    quelle: {selector: {text: {type: url}}}
+    notiz: {selector: {text: {multiline: true}}}
+    bild_url: {selector: {text: {type: url}}}
+link_speichern:
+  fields:
+    url: {required: true, selector: {text: {type: url}}}
