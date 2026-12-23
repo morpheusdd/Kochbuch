@@ -2,6 +2,11 @@
 
 Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
+## Neu in 0.3.0
+
+- Essensplan: Gerichte per Ziehen oder Antippen auf einen anderen Tag verschieben oder tauschen
+- Filter: Auswahl anpassen, Zutaten und andere Einträge für alle Geräte aus- und wieder einblenden
+
 ## Neu in 0.2.1
 
 - Text-Import versteht Mengen hinter der Zutat („Zucchini 200g“) sowie Zeit und Kalorien in eigenen Zeilen

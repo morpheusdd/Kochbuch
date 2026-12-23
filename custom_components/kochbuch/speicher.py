@@ -38,7 +38,8 @@ class Speicher:
         self.lock = asyncio.Lock()
         self.ordner_bilder = Path(hass.config.path(DOMAIN, "bilder"))
         self.daten = {"rezepte": {}, "ordner": list(STANDARD_ORDNER), "merkliste": [], "papierkorb": [],
-                      "plan": {}, "personen": 4, "abneigungen": [], "ideen": [], "abgelehnt": [], "erledigt": [], "extra": []}
+                      "plan": {}, "personen": 4, "abneigungen": [], "ideen": [], "abgelehnt": [], "erledigt": [], "extra": [],
+                      "filter_aus": [], "filter_dazu": []}
 
     async def laden(self) -> None:
         gespeichert = await self.store.async_load()
@@ -48,7 +49,7 @@ class Speicher:
 
     def ansicht(self) -> dict:
         return {"rezepte": list(self.daten["rezepte"].values()), "ordner": self.daten["ordner"], "merkliste": self.daten["merkliste"],
-                **{k: self.daten[k] for k in ("plan", "personen", "abneigungen", "ideen", "erledigt", "extra")}}
+                **{k: self.daten[k] for k in ("plan", "personen", "abneigungen", "ideen", "erledigt", "extra", "filter_aus", "filter_dazu")}}
 
     async def _schreiben(self, neu: dict) -> None:
         await self.store.async_save(neu)
@@ -176,8 +177,9 @@ class Speicher:
             neu = deepcopy(self.daten)
             if "personen" in felder:
                 neu["personen"] = zahl(felder["personen"], 1, 50) or 4
-            if "abneigungen" in felder:
-                neu["abneigungen"] = list(dict.fromkeys(n for n in (text(x, 60) for x in list(felder["abneigungen"])[:60]) if n))
+            for feld in ("abneigungen", "filter_aus", "filter_dazu"):
+                if feld in felder:
+                    neu[feld] = list(dict.fromkeys(n for n in (text(x, 80) for x in list(felder[feld])[:200]) if n))
             await self._schreiben(neu)
 
     async def haken(self, schluessel: str, an: bool) -> None:
