@@ -112,6 +112,20 @@
     "uebersicht": {
       "name": "Übersicht lesen",
       "description": "Kurzfassung von Rezepten, Plan und Vorlieben."
+    },
+    "geschmack_setzen": {
+      "name": "Geschmack festlegen",
+      "description": "Legt fest, was die Familie gern isst und was nicht.",
+      "fields": {
+        "vorlieben": {
+          "name": "Essen wir gern",
+          "description": "Liste von Zutaten."
+        },
+        "abneigungen": {
+          "name": "Mögen wir nicht",
+          "description": "Liste von Zutaten."
+        }
+      }
     }
   }
 }

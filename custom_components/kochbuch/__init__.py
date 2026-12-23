@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import timedelta
 import logging
 from pathlib import Path
+import re
 
 from aiohttp import web
 import voluptuous as vol
@@ -15,10 +16,11 @@ from homeassistant.core import Event, HomeAssistant, ServiceCall, SupportsRespon
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MAX_BILD, SIGNAL, VERSION
-from .netz import KeinRezept, bild_von, finde_link, rezept_von
+from .netz import KeinRezept, angebote_von, bild_von, filialen_von, finde_link, rezept_von
 from .rezept import aus_text
 from .speicher import BILD_ID, Speicher
 
@@ -100,10 +102,20 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         """Kurzfassung für passende Vorschläge: was es gibt, was beliebt ist und was nicht."""
         d = _speicher(hass).daten
         return {"rezepte": [{k: r[k] for k in ("id", "titel", "zeit", "favorit", "ordner", "mahlzeit", "ernaehrung", "kategorie", "quelle")} for r in d["rezepte"].values()],
-                "plan": d["plan"], "personen": d["personen"], "abneigungen": d["abneigungen"], "abgelehnt": d["abgelehnt"],
+                "plan": d["plan"], "personen": d["personen"], "abneigungen": d["abneigungen"], "vorlieben": d["vorlieben"], "filiale": d["filiale"],
+                "angebote": [f"{a['t']} {a['p']} EUR {a['e']} ({a['von']} bis {a['bis']})" for a in _speicher(hass).angebote["liste"] if re.search(r"fleisch|gefl|fisch|gem|molkerei", a["g"], re.I)][:250],
+                "abgelehnt": d["abgelehnt"],
                 "ideen": [i["titel"] for i in d["ideen"]], "merkliste": d["merkliste"]}
 
     hass.services.async_register(DOMAIN, "ideen_setzen", ideen_setzen, IDEEN_SCHEMA, SupportsResponse.OPTIONAL)
+    async def geschmack_setzen(call: ServiceCall) -> dict:
+        """Was die Familie gern isst und was nicht. Nicht genannte Listen bleiben, wie sie sind."""
+        speicher = _speicher(hass)
+        await speicher.einstellen(dict(call.data))
+        return {k: speicher.daten[k] for k in ("vorlieben", "abneigungen")}
+
+    hass.services.async_register(DOMAIN, "geschmack_setzen", geschmack_setzen,
+                                 vol.Schema({vol.Optional(k): vol.All(cv.ensure_list, [cv.string]) for k in ("vorlieben", "abneigungen")}), SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "plan_lesen", plan_lesen, PLAN_SCHEMA, SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "uebersicht", uebersicht, vol.Schema({}), SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "link_speichern", link_speichern, LINK_SCHEMA, SupportsResponse.OPTIONAL)
@@ -126,6 +138,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await speicher.merken(link, str(event.data.get("subject") or ""), str(fehler))
 
     entry.async_on_unload(hass.bus.async_listen("mobile_app.share", geteilt))
+
+    async def auffrischen(_jetzt=None) -> None:
+        stand = dt_util.parse_datetime(speicher.angebote["stand"]) if speicher.angebote["stand"] else None
+        if stand is None or dt_util.utcnow() - stand > timedelta(hours=10):
+            await angebote_holen(hass, speicher)
+
+    # Zweimal am Tag reicht. Nach dem Start kurz warten, damit Home Assistant in Ruhe hochfährt.
+    entry.async_on_unload(async_call_later(hass, 90, auffrischen))
+    entry.async_on_unload(async_track_time_interval(hass, auffrischen, timedelta(hours=12)))
     await panel_custom.async_register_panel(
         hass, frontend_url_path=DOMAIN, webcomponent_name="kochbuch-panel",
         sidebar_title="Kochbuch", sidebar_icon="mdi:chef-hat",
@@ -161,6 +182,21 @@ async def mit_bild(hass: HomeAssistant, speicher: Speicher, roh: dict) -> dict:
 
 async def sichern_mit_bild(hass: HomeAssistant, speicher: Speicher, roh: dict) -> dict:
     return await speicher.sichern(await mit_bild(hass, speicher, roh))
+
+
+async def angebote_holen(hass: HomeAssistant, speicher: Speicher) -> str:
+    """Angebote der gewählten Filiale laden. Gibt im Fehlerfall die Meldung zurück."""
+    filiale = speicher.daten["filiale"]
+    if not filiale:
+        return ""
+    try:
+        liste = await angebote_von(hass, filiale["id"])
+    except ValueError as fehler:
+        _LOGGER.info("Angebote nicht geladen: %s", fehler)
+        await speicher.angebote_setzen(filiale["id"], None, str(fehler))
+        return str(fehler)
+    await speicher.angebote_setzen(filiale["id"], liste)
+    return ""
 
 
 async def link_uebernehmen(hass: HomeAssistant, speicher: Speicher, eingabe: str) -> dict:
@@ -241,6 +277,17 @@ async def ws_aktion(hass, connection, msg):
             ergebnis = await speicher.planen(dict(daten.get("eintraege") or {}))
         elif aktion == "einstellen":
             ergebnis = await speicher.einstellen(daten)
+        elif aktion == "angebote":
+            ergebnis = speicher.angebote
+        elif aktion == "angebote_holen":
+            await angebote_holen(hass, speicher)
+            ergebnis = speicher.angebote
+        elif aktion == "filialen":
+            ergebnis = await filialen_von(hass, str(daten.get("suche") or "")[:80])
+        elif aktion == "filiale":
+            await speicher.filiale_setzen(daten.get("filiale"))
+            await angebote_holen(hass, speicher)
+            ergebnis = speicher.angebote
         elif aktion == "haken":
             ergebnis = await speicher.haken(str(daten.get("schluessel") or ""), daten.get("an") is True)
         elif aktion == "extra":

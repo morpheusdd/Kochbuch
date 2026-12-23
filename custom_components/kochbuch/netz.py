@@ -11,6 +11,7 @@ import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .angebote import FILIALEN, SEITE, lies_angebote, lies_filialen
 from .const import MAX_BILD, MAX_SEITE
 from .rezept import aus_html, seitentitel
 
@@ -43,13 +44,13 @@ async def _pruefe_ziel(hass: HomeAssistant, adresse: str) -> None:
         raise ValueError("Adressen im Heimnetz sind hier nicht erlaubt.")
 
 
-async def _hole(hass: HomeAssistant, adresse: str, grenze: int) -> tuple[bytes, str, str | None]:
+async def _hole(hass: HomeAssistant, adresse: str, grenze: int, kopf: dict | None = None) -> tuple[bytes, str, str | None]:
     sitzung = async_get_clientsession(hass)
     try:
         async with asyncio.timeout(25):
             for _ in range(6):
                 await _pruefe_ziel(hass, adresse)
-                async with sitzung.get(adresse, headers=KOPF, allow_redirects=False) as antwort:
+                async with sitzung.get(adresse, headers={**KOPF, **(kopf or {})}, allow_redirects=False) as antwort:
                     if antwort.status in (301, 302, 303, 307, 308) and antwort.headers.get("Location"):
                         adresse = urljoin(adresse, antwort.headers["Location"])
                         continue
@@ -84,6 +85,16 @@ async def rezept_von(hass: HomeAssistant, adresse: str) -> dict:
         raise KeinRezept("Auf der Seite steht kein automatisch lesbares Rezept. Kopiere den Rezepttext und füge ihn unter „Text“ ein.", seitentitel(html))
     ergebnis["quelle"] = adresse if len(adresse) <= len(ziel) else ziel
     return ergebnis
+
+
+async def angebote_von(hass: HomeAssistant, filiale: str) -> list[dict]:
+    daten, _, _ = await _hole(hass, SEITE, 3 * MAX_SEITE, {"Cookie": f"x-aem-variant={filiale}"})
+    return await hass.async_add_executor_job(lies_angebote, daten.decode("utf-8", "replace"))
+
+
+async def filialen_von(hass: HomeAssistant, suche: str) -> list[dict]:
+    daten, _, _ = await _hole(hass, FILIALEN, 3 * MAX_SEITE, {"Accept": "application/json"})
+    return await hass.async_add_executor_job(lies_filialen, daten.decode("utf-8", "replace"), suche)
 
 
 async def bild_von(hass: HomeAssistant, adresse: str) -> bytes:

@@ -38,18 +38,24 @@ class Speicher:
         self.lock = asyncio.Lock()
         self.ordner_bilder = Path(hass.config.path(DOMAIN, "bilder"))
         self.daten = {"rezepte": {}, "ordner": list(STANDARD_ORDNER), "merkliste": [], "papierkorb": [],
-                      "plan": {}, "personen": 4, "abneigungen": [], "ideen": [], "abgelehnt": [], "erledigt": [], "extra": [],
-                      "filter_aus": [], "filter_dazu": []}
+                      "plan": {}, "personen": 4, "abneigungen": [], "vorlieben": [], "ideen": [], "abgelehnt": [], "erledigt": [], "extra": [],
+                      "filter_aus": [], "filter_dazu": [], "filiale": None}
+        self.angebote_store = Store(hass, 1, f"{DOMAIN}_angebote")
+        self.angebote = {"filiale": "", "stand": "", "fehler": "", "liste": []}
 
     async def laden(self) -> None:
         gespeichert = await self.store.async_load()
         if isinstance(gespeichert, dict):
             self.daten.update(gespeichert)
+        angebote = await self.angebote_store.async_load()
+        if isinstance(angebote, dict):
+            self.angebote.update(angebote)
         await self.hass.async_add_executor_job(lambda: self.ordner_bilder.mkdir(parents=True, exist_ok=True))
 
     def ansicht(self) -> dict:
         return {"rezepte": list(self.daten["rezepte"].values()), "ordner": self.daten["ordner"], "merkliste": self.daten["merkliste"],
-                **{k: self.daten[k] for k in ("plan", "personen", "abneigungen", "ideen", "erledigt", "extra", "filter_aus", "filter_dazu")}}
+                **{k: self.daten[k] for k in ("plan", "personen", "abneigungen", "vorlieben", "ideen", "erledigt", "extra", "filter_aus", "filter_dazu", "filiale")},
+                "angebote_stand": self.angebote["stand"], "angebote_fehler": self.angebote["fehler"]}
 
     async def _schreiben(self, neu: dict) -> None:
         await self.store.async_save(neu)
@@ -177,10 +183,30 @@ class Speicher:
             neu = deepcopy(self.daten)
             if "personen" in felder:
                 neu["personen"] = zahl(felder["personen"], 1, 50) or 4
-            for feld in ("abneigungen", "filter_aus", "filter_dazu"):
+            for feld in ("abneigungen", "vorlieben", "filter_aus", "filter_dazu"):
                 if feld in felder:
                     neu[feld] = list(dict.fromkeys(n for n in (text(x, 80) for x in list(felder[feld])[:200]) if n))
             await self._schreiben(neu)
+
+    async def filiale_setzen(self, filiale: dict | None) -> None:
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            neu["filiale"] = {k: text(filiale.get(k), 120) for k in ("id", "name", "ort")} if filiale else None
+            if filiale and not re.fullmatch(r"[A-Z]{2}\d{3,6}", neu["filiale"]["id"]):
+                raise ValueError("Unbekannte Filiale.")
+            self.angebote = {"filiale": "", "stand": "", "fehler": "", "liste": []}
+            await self._schreiben(neu)
+
+    async def angebote_setzen(self, filiale: str, liste: list | None, fehler: str = "") -> None:
+        """Bei einem Fehler bleiben die letzten Angebote stehen; abgelaufene blendet die Oberfläche aus."""
+        if not self.daten["filiale"] or self.daten["filiale"]["id"] != filiale:
+            return
+        if liste is not None:
+            self.angebote = {"filiale": filiale, "stand": dt_util.utcnow().isoformat(), "fehler": "", "liste": liste}
+        else:
+            self.angebote = {**self.angebote, "fehler": fehler}
+        await self.angebote_store.async_save(self.angebote)
+        async_dispatcher_send(self.hass, SIGNAL)
 
     async def haken(self, schluessel: str, an: bool) -> None:
         async with self.lock:

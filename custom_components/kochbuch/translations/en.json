@@ -112,6 +112,20 @@
     "uebersicht": {
       "name": "Übersicht lesen",
       "description": "Kurzfassung von Rezepten, Plan und Vorlieben."
+    },
+    "geschmack_setzen": {
+      "name": "Set tastes",
+      "description": "Sets what the family likes and dislikes.",
+      "fields": {
+        "vorlieben": {
+          "name": "Likes",
+          "description": "List of ingredients."
+        },
+        "abneigungen": {
+          "name": "Dislikes",
+          "description": "List of ingredients."
+        }
+      }
     }
   }
 }

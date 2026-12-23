@@ -2,6 +2,11 @@
 
 Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
+## Neu in 0.4.0
+
+- Kaufland-Angebote der gewählten Filiale: Hinweise am Gericht, bei den Vorschlägen und auf der Einkaufsliste mit Zeitraum (auch Kurzaktionen wie „nur Sa“), nur Lebensmittel (inoffiziell, liest die öffentliche Angebotsseite zweimal täglich)
+- „Das essen wir gern“: Lieblingszutaten rücken bei Vorschlägen und Angeboten nach vorn
+
 ## Neu in 0.3.0
 
 - Essensplan: Gerichte per Ziehen oder Antippen auf einen anderen Tag verschieben oder tauschen
@@ -58,7 +63,7 @@ Bilder sind über eine zufällige, nicht erratbare Adresse ohne Anmeldung abrufb
 
 ## Noch nicht enthalten
 
-Angebote, Auslesen von Fotos und Instagram-Beiträgen.
+Auslesen von Fotos und Instagram-Beiträgen.
 
 ## Tests
 
