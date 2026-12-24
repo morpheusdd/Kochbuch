@@ -2,6 +2,11 @@
 
 Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
+## Neu in 0.8.0
+
+- Verlauf: Was gab es wann? Nach Tagen oder Gerichten, mit Suche und Nachtragen; Vermerk „Zuletzt …“ im Rezept
+- Kochmodus bleibt beim Drehen des Geräts beim richtigen Schritt
+
 ## Neu in 0.7.0
 
 - „Andere Vorschläge“: Das Kochbuch sucht selbst neue Gerichte auf offenen Kochblogs, passend zu Geschmack, Angeboten oder einem Stichwort

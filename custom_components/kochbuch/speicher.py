@@ -193,7 +193,7 @@ class Speicher:
                     raise ValueError("Dieses Rezept gibt es nicht mehr.")
                 neu["plan"][tag] = {"rezept": rezept["id"] if rezept else "", "titel": titel,
                                     "portionen": zahl(wert.get("portionen"), .5, 100) or neu["personen"]}
-            grenze = (dt_util.now().date() - timedelta(days=400)).isoformat()
+            grenze = (dt_util.now().date() - timedelta(days=1100)).isoformat()
             neu["plan"] = {t: w for t, w in sorted(neu["plan"].items()) if t >= grenze}
             await self._schreiben(neu)
 
