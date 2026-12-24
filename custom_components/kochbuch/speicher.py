@@ -38,9 +38,10 @@ class Speicher:
         self.lock = asyncio.Lock()
         self.ordner_bilder = Path(hass.config.path(DOMAIN, "bilder"))
         self.daten = {"rezepte": {}, "ordner": list(STANDARD_ORDNER), "merkliste": [], "papierkorb": [],
-                      "plan": {}, "personen": 4, "abneigungen": [], "vorlieben": [], "ideen": [], "abgelehnt": [], "erledigt": [], "extra": [],
+                      "plan": {}, "personen": 4, "abneigungen": [], "vorlieben": [], "ideen": [], "abgelehnt": [], "gesehen": [], "ideen_vorher": [], "erledigt": [], "extra": [],
                       "filter_aus": [], "filter_dazu": [], "filiale": None}
         self.angebote_store = Store(hass, 1, f"{DOMAIN}_angebote")
+        self.sucht = False
         self.angebote = {"filiale": "", "stand": "", "fehler": "", "liste": []}
 
     async def laden(self) -> None:
@@ -116,7 +117,8 @@ class Speicher:
         await self._bilder_aufraeumen(weg)
 
     async def _bilder_aufraeumen(self, weg: list) -> None:
-        benutzt = {r.get("bild") for r in [*self.daten["rezepte"].values(), *self.daten["papierkorb"], *self.daten["ideen"],
+        benutzt = {r.get("bild") for r in [*self.daten["rezepte"].values(), *self.daten["papierkorb"], *self.daten["ideen"], *self.daten["ideen_vorher"],
+                                           *(m["idee"] for m in self.daten["merkliste"] if m.get("idee")),
                                            *(a["idee"] for a in self.daten["abgelehnt"] if isinstance(a, dict) and a.get("idee"))]}
         for alt in weg:
             if BILD_ID.match(alt.get("bild") or "") and alt["bild"] not in benutzt:
@@ -159,7 +161,21 @@ class Speicher:
     async def vergessen(self, nummer: str) -> None:
         async with self.lock:
             neu = deepcopy(self.daten)
+            weg = [m["idee"] for m in neu["merkliste"] if m["id"] == nummer and m.get("idee")]
             neu["merkliste"] = [m for m in neu["merkliste"] if m["id"] != nummer]
+            await self._schreiben(neu)
+        await self._bilder_aufraeumen(weg)
+
+    async def idee_merken(self, nummer: str) -> None:
+        """Einen Vorschlag samt Rezept auf die Merkliste legen."""
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            idee = next((i for i in neu["ideen"] if i["id"] == nummer), None)
+            if idee is None:
+                raise ValueError("Diesen Vorschlag gibt es nicht mehr.")
+            neu["ideen"].remove(idee)
+            neu["merkliste"].append({"id": idee["id"], "url": idee["quelle"], "titel": idee["titel"], "grund": idee["grund"],
+                                     "erstellt": dt_util.utcnow().isoformat(), "idee": idee})
             await self._schreiben(neu)
 
     async def planen(self, eintraege: dict) -> None:
@@ -252,14 +268,47 @@ class Speicher:
         await self._bilder_aufraeumen(alte)
         return len(liste) - vorher
 
+    def bekannt(self) -> set:
+        """Titel und Links, die nicht noch einmal vorgeschlagen werden sollen."""
+        d = self.daten
+        eintraege = [*d["rezepte"].values(), *d["ideen"], *(a for a in d["abgelehnt"] if isinstance(a, dict)),
+                     *({"titel": m["titel"], "quelle": m["url"]} for m in d["merkliste"])]
+        return ({e["titel"].casefold() for e in eintraege} | {e["quelle"] for e in eintraege} | {a for a in d["abgelehnt"] if isinstance(a, str)} | set(d["gesehen"])) - {""}
+
+    def schmeckt(self, rezept: dict) -> bool:
+        worte = [w.casefold() for z in rezept["zutaten"] for w in re.split(r"[^\wäöüß]+", z["name"])]
+        return not any(w.startswith(a.casefold()) for a in self.daten["abneigungen"] for w in worte)
+
+    async def ideen_tauschen(self, ideen: list) -> int:
+        """Alle Vorschläge gegen neue tauschen. Die alten bleiben für „Rückgängig“ liegen."""
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            weg, neu["ideen_vorher"] = neu["ideen_vorher"], neu["ideen"]
+            neu["gesehen"] = [*neu["gesehen"], *(x for i in neu["ideen"] for x in (i["titel"].casefold(), i["quelle"]) if x)][-600:]
+            neu["ideen"] = [{**pruefe(i), "id": uuid.uuid4().hex[:12], "bild": i.get("bild") if BILD_ID.match(str(i.get("bild") or "")) else "",
+                             "grund": text(i.get("grund"), 160)} for i in ideen]
+            await self._schreiben(neu)
+        await self._bilder_aufraeumen(weg)
+        return len(ideen)
+
+    async def ideen_zurueck(self) -> None:
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            if not neu["ideen_vorher"]:
+                raise ValueError("Es gibt keine vorherigen Vorschläge mehr.")
+            weg, neu["ideen"], neu["ideen_vorher"] = neu["ideen"], neu["ideen_vorher"], []
+            await self._schreiben(neu)
+        await self._bilder_aufraeumen(weg)
+
     async def idee_uebernehmen(self, nummer: str) -> dict:
-        idee = next((i for i in self.daten["ideen"] if i["id"] == nummer), None)
+        idee = next((i for i in [*self.daten["ideen"], *(m["idee"] for m in self.daten["merkliste"] if m.get("idee"))] if i["id"] == nummer), None)
         if idee is None:
             raise ValueError("Diesen Vorschlag gibt es nicht mehr.")
         eintrag = await self.sichern({k: v for k, v in idee.items() if k not in ("id", "grund")})
         async with self.lock:
             neu = deepcopy(self.daten)
             neu["ideen"] = [i for i in neu["ideen"] if i["id"] != nummer]
+            neu["merkliste"] = [m for m in neu["merkliste"] if m["id"] != nummer]
             await self._schreiben(neu)
         return eintrag
 

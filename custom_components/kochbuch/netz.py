@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import random
 import re
 import socket
 from urllib.parse import urljoin, urlsplit
@@ -14,6 +15,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .angebote import FILIALEN, SEITE, lies_angebote, lies_filialen
 from .const import MAX_BILD, MAX_SEITE
 from .rezept import aus_html, seitentitel
+from .vorschlaege import SEITEN, enthaelt, kurz, lies_treffer, such_adresse, taugt, themen
 
 KOPF = {"User-Agent": "Mozilla/5.0 (compatible; HomeAssistant-Kochbuch)", "Accept-Language": "de-DE,de;q=0.9,en;q=0.5"}
 SOZIAL = ("instagram.com", "tiktok.com", "facebook.com", "youtube.com", "youtu.be", "pinterest.de", "pinterest.com", "pin.it")
@@ -85,6 +87,61 @@ async def rezept_von(hass: HomeAssistant, adresse: str) -> dict:
         raise KeinRezept("Auf der Seite steht kein automatisch lesbares Rezept. Kopiere den Rezepttext und füge ihn unter „Text“ ein.", seitentitel(html))
     ergebnis["quelle"] = adresse if len(adresse) <= len(ziel) else ziel
     return ergebnis
+
+
+async def vorschlaege_von(hass: HomeAssistant, vorlieben: list, angebote: list, bekannt: set, wunsch: str, passt, anzahl: int = 10) -> list[dict]:
+    """Neue Gerichte aus den Kochblogs, gemischt nach Geschmack, Angeboten und Abwechslung."""
+    bremse, belegt = asyncio.Semaphore(5), set(bekannt)
+
+    async def suche(seite: str, wort: str) -> list:
+        async with bremse:
+            try:
+                daten, _, _ = await _hole(hass, such_adresse(seite, wort), MAX_SEITE, {"Accept": "application/json"})
+            except ValueError:
+                return []
+        return lies_treffer(daten.decode("utf-8", "replace"), seite)
+
+    async def thema(wort: str, grund: str, streng: bool, wieviele: int, seiten: list) -> list[dict]:
+        listen = await asyncio.gather(*(suche(s, wort) for s in seiten))
+        funde = []
+        for liste in listen:
+            # Treffer mit dem Wort im Titel zuerst, sonst zufällig, damit jedes Mal etwas anderes kommt.
+            random.shuffle(liste)
+            liste.sort(key=lambda t: not enthaelt({"titel": t[1], "zutaten": []}, wort))
+        for runde in range(4 if len(seiten) > 2 else 6):
+            for liste in listen:
+                if runde < len(liste):
+                    funde.append(liste[runde])
+        ergebnis = []
+        for link, titel in funde:
+            if len(ergebnis) >= wieviele:
+                break
+            if link in belegt or titel.casefold() in belegt:
+                continue
+            belegt.add(link)
+            async with bremse:
+                try:
+                    rezept = await rezept_von(hass, link)
+                    rezept["titel"] = kurz(rezept["titel"])
+                except ValueError:
+                    continue
+            if not taugt(rezept) or rezept["titel"].casefold() in belegt or (streng and not enthaelt(rezept, wort)) or not passt(rezept):
+                continue
+            belegt.add(rezept["titel"].casefold())
+            ergebnis.append({**rezept, "grund": grund})
+        return ergebnis
+
+    liste = themen(vorlieben, angebote, wunsch)
+    try:
+        async with asyncio.timeout(75):
+            if wunsch.strip():
+                gruppen = [await thema(*liste[0], anzahl, list(SEITEN))]
+            else:
+                gruppen = await asyncio.gather(*(thema(*t, 2, random.sample(SEITEN, 2)) for t in liste))
+    except TimeoutError as fehler:
+        raise ValueError("Die Rezeptseiten antworten gerade zu langsam. Bitte später noch einmal versuchen.") from fehler
+    # Reihum aus jedem Thema, damit nicht zweimal dasselbe hintereinander steht.
+    return [g[i] for i in range(anzahl) for g in gruppen if i < len(g)][:anzahl]
 
 
 async def angebote_von(hass: HomeAssistant, filiale: str) -> list[dict]:

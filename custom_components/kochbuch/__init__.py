@@ -1,6 +1,7 @@
 """Kochbuch: gemeinsame Rezeptsammlung mit Kochmodus für Home Assistant."""
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 import logging
 from pathlib import Path
@@ -20,7 +21,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MAX_BILD, SIGNAL, VERSION
-from .netz import KeinRezept, angebote_von, bild_von, filialen_von, finde_link, rezept_von
+from .netz import KeinRezept, angebote_von, bild_von, filialen_von, finde_link, rezept_von, vorschlaege_von
 from .rezept import aus_text
 from .speicher import BILD_ID, Speicher
 
@@ -105,7 +106,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 "plan": d["plan"], "personen": d["personen"], "abneigungen": d["abneigungen"], "vorlieben": d["vorlieben"], "filiale": d["filiale"],
                 "angebote": [f"{a['t']} {a['p']} EUR {a['e']} ({a['von']} bis {a['bis']})" for a in _speicher(hass).angebote["liste"] if re.search(r"fleisch|gefl|fisch|gem|molkerei", a["g"], re.I)][:250],
                 "abgelehnt": [a if isinstance(a, str) else a["titel"] for a in d["abgelehnt"]],
-                "ideen": [i["titel"] for i in d["ideen"]], "merkliste": d["merkliste"]}
+                "ideen": [i["titel"] for i in d["ideen"]], "merkliste": [{k: m[k] for k in ("url", "titel", "grund")} for m in d["merkliste"]]}
 
     hass.services.async_register(DOMAIN, "ideen_setzen", ideen_setzen, IDEEN_SCHEMA, SupportsResponse.OPTIONAL)
     async def geschmack_setzen(call: ServiceCall) -> dict:
@@ -201,6 +202,23 @@ async def angebote_holen(hass: HomeAssistant, speicher: Speicher) -> str:
     return ""
 
 
+async def vorschlaege_holen(hass: HomeAssistant, speicher: Speicher, wunsch: str) -> int:
+    """Auf Knopfdruck neue Vorschläge suchen und die alten ersetzen."""
+    if speicher.sucht:
+        raise ValueError("Es wird schon nach neuen Vorschlägen gesucht.")
+    speicher.sucht = True
+    try:
+        heute = dt_util.now().date().isoformat()
+        angebote = [a["t"] for a in speicher.angebote["liste"] if a["bis"] >= heute]
+        funde = await vorschlaege_von(hass, speicher.daten["vorlieben"], angebote, speicher.bekannt(), wunsch, speicher.schmeckt)
+        if not funde:
+            raise ValueError(f"Zu „{wunsch}“ wurde nichts Neues gefunden. Probiert ein anderes Stichwort." if wunsch else "Gerade wurden keine neuen Gerichte gefunden. Bitte später noch einmal versuchen.")
+        ideen = await asyncio.gather(*(mit_bild(hass, speicher, {**f, "ordner": ["Abendessen"] if "Abendessen" in speicher.daten["ordner"] else []}) for f in funde))
+        return await speicher.ideen_tauschen(list(ideen))
+    finally:
+        speicher.sucht = False
+
+
 async def link_uebernehmen(hass: HomeAssistant, speicher: Speicher, eingabe: str) -> dict:
     """Rezept speichern oder den Link auf die Merkliste legen."""
     link = finde_link(eingabe)
@@ -294,6 +312,12 @@ async def ws_aktion(hass, connection, msg):
             ergebnis = await speicher.haken(str(daten.get("schluessel") or ""), daten.get("an") is True)
         elif aktion == "extra":
             ergebnis = await speicher.extra(str(daten.get("name") or ""), daten.get("weg") is True)
+        elif aktion == "ideen_holen":
+            ergebnis = await vorschlaege_holen(hass, speicher, str(daten.get("wunsch") or "").strip()[:60])
+        elif aktion == "ideen_zurueck":
+            ergebnis = await speicher.ideen_zurueck()
+        elif aktion == "idee_merken":
+            ergebnis = await speicher.idee_merken(nummer)
         elif aktion == "idee_erlauben":
             ergebnis = await speicher.idee_erlauben(nummer)
         elif aktion == "idee_uebernehmen":

@@ -2,6 +2,11 @@
 
 Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
+## Neu in 0.7.0
+
+- „Andere Vorschläge“: Das Kochbuch sucht selbst neue Gerichte auf offenen Kochblogs, passend zu Geschmack, Angeboten oder einem Stichwort
+- Vorschläge direkt ins Kochbuch oder auf die Merkliste legen, ohne sie einzuplanen
+
 ## Neu in 0.6.0
 
 - Angebote mit Produktbildern (direkt vom Kaufland-Bildserver, nur was gerade sichtbar ist) und Suchfeld
