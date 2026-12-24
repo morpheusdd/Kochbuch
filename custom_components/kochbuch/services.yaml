@@ -20,6 +20,7 @@ link_speichern:
 ideen_setzen:
   fields:
     ideen: {required: true, example: '[{"titel": "Shakshuka", "zutaten": ["6 Eier"], "schritte": ["Braten."], "grund": "Schnell"}]', selector: {object: }}
+    ergaenzen: {default: false, selector: {boolean: }}
 geschmack_setzen:
   fields:
     vorlieben: {example: '["Hackfleisch", "Hähnchen"]', selector: {object: }}

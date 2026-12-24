@@ -6,6 +6,7 @@ die alle Angebote als JSON mitliefert (Aufbau nach dev-ath0m/ha-kaufland, MIT).
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from html import unescape
 import json
 import re
 
@@ -16,7 +17,7 @@ KEIN_ESSEN = re.compile(r"drogerie|tiernahrung|elektro|büro|medien|haus|bekleid
 
 # Angebote ab nächster Woche kommen ohne Warengruppe. Dann entscheidet der Name; was nicht erkennbar Essen ist, bleibt weg.
 FREMD = re.compile(r"[®»«]|feuerwerk|rakete|batterie|schüssel|servier|leuchte|gerät|messer|spiel|bräter|pfannenset|futter|katze|hund", re.I)
-PFLANZE = re.compile(r"pflanzen?\b|topfpflanze|strauß|(?<!sonnen)blume(?!nkohl)|orchidee|stern oder|weihnachtsstern|weihnachtliche|rosen\b|tanne|tulpe|amaryllis|gesteck|arrangement", re.I)
+PFLANZE = re.compile(r"pflanzen?\b|topfpflanze|strauß|(?<!sonnen)blume(?!nkohl)|orchidee|glücksklee|begonie|chrysantheme|\blilie|\brose\b|bamboo|bubikopf|übertopf|stern oder|weihnachtsstern|weihnachtliche|rosen\b|tanne|tulpe|amaryllis|gesteck|arrangement", re.I)
 RATEN = [(name, re.compile(muster, re.I)) for name, muster in (
     ("Tiefkühlkost", r"\biglo\b|frosta|tiefk|pommes|steinofen|\btk\b|gemüsepfanne|rahmspinat|fischstäbchen"),
     ("Fisch", r"lachs(?!schinken)|forelle|fischfilet|garnele|kabeljau|matjes|hering|thunfisch|seelachs|dorade|zander"),
@@ -38,6 +39,12 @@ def _datum(*werte):
         if treffer:
             return f"{treffer[3]}-{int(treffer[2]):02d}-{int(treffer[1]):02d}"
     return ""
+
+
+def _bild(wert):
+    """Nur Produktbilder vom Bildserver, ohne Zusätze. Die Größe hängt die Oberfläche selbst an."""
+    treffer = re.match(r"(?:https:)?//(?:[a-z0-9-]+\.)*(?:media\.schwarz|kaufland\.(?:com|de|net))/[\w/%.~,-]+", str(wert or ""))
+    return "https:" + treffer[0].removeprefix("https:")[:200] if treffer else ""
 
 
 def _preis(*werte):
@@ -76,7 +83,7 @@ def lies_angebote(html: str) -> list[dict]:
             for a in gruppe.get("offers") or []:
                 if (a.get("title"), a.get("subtitle")) in fremd:
                     continue
-                marke, artikel = str(a.get("title") or a.get("detailTitle") or "").strip(), str(a.get("subtitle") or "").strip()
+                marke, artikel = unescape(str(a.get("title") or a.get("detailTitle") or "")).strip(), unescape(str(a.get("subtitle") or "")).strip()
                 titel = marke if not artikel or artikel.casefold() in marke.casefold() else f"{marke} {artikel}"
                 preis = _preis(a.get("price"), a.get("formattedPrice"))
                 von = _datum(a.get("salesFrom"), a.get("dateFrom"), gruppe.get("dateFrom"), zyklus.get("dateFrom"))
@@ -92,7 +99,7 @@ def lies_angebote(html: str) -> list[dict]:
                 gesehen.add(schluessel)
                 ergebnis.append({"t": re.sub(r"\s+", " ", titel)[:120], "a": re.sub(r"\s+", " ", artikel or marke)[:120], "p": preis,
                                  "alt": _preis(a.get("formattedOldPrice"), a.get("oldPrice")),
-                                 "e": re.sub(r"\s+", " ", str(a.get("unit") or ""))[:40], "g": gruppenname[:60], "von": von, "bis": bis})
+                                 "e": re.sub(r"\s+", " ", str(a.get("unit") or ""))[:40], "b": _bild(a.get("listImage")), "g": gruppenname[:60], "von": von, "bis": bis})
     if not ergebnis:
         raise ValueError("Die Kaufland-Seite ließ sich nicht auslesen. Vielleicht hat sich ihr Aufbau geändert.")
     return ergebnis

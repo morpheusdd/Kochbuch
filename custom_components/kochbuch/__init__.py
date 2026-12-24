@@ -45,7 +45,7 @@ REZEPT_SCHEMA = vol.Schema({
     vol.Optional("notiz"): cv.string,
     vol.Optional("bild_url"): cv.string,
 })
-IDEEN_SCHEMA = vol.Schema({vol.Required("ideen"): vol.All(cv.ensure_list, [dict])})
+IDEEN_SCHEMA = vol.Schema({vol.Required("ideen"): vol.All(cv.ensure_list, [dict]), vol.Optional("ergaenzen", default=False): cv.boolean})
 PLAN_SCHEMA = vol.Schema({vol.Optional("von"): cv.date, vol.Optional("tage", default=7): vol.All(vol.Coerce(int), vol.Range(min=1, max=60))})
 LINK_SCHEMA = vol.Schema({vol.Required("url"): cv.string})
 
@@ -79,7 +79,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         for roh in call.data["ideen"][:12]:
             ideen.append(await mit_bild(hass, speicher, dict(roh)))
         try:
-            return {"eingetragen": await speicher.ideen_setzen(ideen)}
+            return {"eingetragen": await speicher.ideen_setzen(ideen, call.data["ergaenzen"])}
         except ValueError as fehler:
             raise HomeAssistantError(str(fehler)) from fehler
 
@@ -141,7 +141,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def auffrischen(_jetzt=None) -> None:
         stand = dt_util.parse_datetime(speicher.angebote["stand"]) if speicher.angebote["stand"] else None
-        if stand is None or dt_util.utcnow() - stand > timedelta(hours=10):
+        # Angebote aus der Zeit vor den Bildern gleich neu laden.
+        alt = any("b" not in a for a in speicher.angebote["liste"])
+        if alt or stand is None or dt_util.utcnow() - stand > timedelta(hours=10):
             await angebote_holen(hass, speicher)
 
     # Zweimal am Tag reicht. Nach dem Start kurz warten, damit Home Assistant in Ruhe hochfährt.

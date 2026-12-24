@@ -92,6 +92,10 @@
         "ideen": {
           "name": "Ideen",
           "description": "Liste von Rezepten, je mit Titel, Zutaten, Schritten, Quelle und Grund."
+        },
+        "ergaenzen": {
+          "name": "Append",
+          "description": "Keep existing suggestions."
         }
       }
     },

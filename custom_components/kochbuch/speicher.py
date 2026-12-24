@@ -229,12 +229,14 @@ class Speicher:
             neu["erledigt"] = [s for s in neu["erledigt"] if s != "+" + name]
             await self._schreiben(neu)
 
-    async def ideen_setzen(self, ideen: list) -> int:
-        """Neue Vorschläge ersetzen die alten. Abgelehntes, Vorhandenes und ungeliebte Zutaten fallen heraus."""
+    async def ideen_setzen(self, ideen: list, ergaenzen: bool = False) -> int:
+        """Neue Vorschläge ersetzen die alten oder kommen dazu, zusammen höchstens zwölf. Abgelehntes, Vorhandenes und ungeliebte Zutaten fallen heraus."""
         async with self.lock:
             neu = deepcopy(self.daten)
-            alte, liste = neu["ideen"], []
-            bekannt = {r["titel"].casefold() for r in neu["rezepte"].values()} | {r["quelle"] for r in neu["rezepte"].values() if r["quelle"]}
+            alte, liste = neu["ideen"], list(neu["ideen"]) if ergaenzen else []
+            vorher = len(liste)
+            bekannt = {i[k].casefold() if k == "titel" else i[k] for i in liste for k in ("titel", "quelle")} - {""}
+            bekannt |= {r["titel"].casefold() for r in neu["rezepte"].values()} | {r["quelle"] for r in neu["rezepte"].values() if r["quelle"]}
             for a in neu["abgelehnt"]:
                 bekannt |= {a} if isinstance(a, str) else {a["titel"].casefold(), a["quelle"]} - {""}
             for roh in ideen[:12]:
@@ -245,10 +247,10 @@ class Speicher:
                     continue
                 bild = str(roh.get("bild") or "")
                 liste.append({**eintrag, "id": uuid.uuid4().hex[:12], "bild": bild if BILD_ID.match(bild) else "", "grund": text(roh.get("grund"), 160)})
-            neu["ideen"] = liste
+            neu["ideen"] = liste = liste[:12]
             await self._schreiben(neu)
         await self._bilder_aufraeumen(alte)
-        return len(liste)
+        return len(liste) - vorher
 
     async def idee_uebernehmen(self, nummer: str) -> dict:
         idee = next((i for i in self.daten["ideen"] if i["id"] == nummer), None)

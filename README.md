@@ -2,6 +2,13 @@
 
 Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
+## Neu in 0.6.0
+
+- Angebote mit Produktbildern (direkt vom Kaufland-Bildserver, nur was gerade sichtbar ist) und Suchfeld
+- Kochmodus: kleinere Schrift, mit A− und A+ einstellbar
+- Rezepte in Ordnern und Suche sortieren: Neueste, Name, Schnellste, Lieblinge, Lange nicht dran
+- `ideen_setzen` kann vorhandene Vorschläge ergänzen
+
 ## Neu in 0.5.0
 
 - Angebote auf eigener Seite (Plan → Angebote) mit Warengruppen, Angebotspreis, altem Preis und Ersparnis
