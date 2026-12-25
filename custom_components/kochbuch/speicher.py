@@ -103,6 +103,24 @@ class Speicher:
             await self._schreiben(neu)
             return eintrag
 
+    async def bilder_setzen(self, zuordnung: dict) -> int:
+        """Mehreren Rezepten auf einmal ein hochgeladenes Bild geben."""
+        async with self.lock:
+            neu, weg, anzahl = deepcopy(self.daten), [], 0
+            for nummer, bild in zuordnung.items():
+                eintrag = neu["rezepte"].get(nummer)
+                if eintrag is None or not BILD_ID.match(str(bild or "")):
+                    continue
+                weg.append({"bild": eintrag["bild"]})
+                eintrag["bild"] = bild
+                eintrag["geaendert"] = dt_util.utcnow().isoformat()
+                anzahl += 1
+            if not anzahl:
+                raise ValueError("Es wurde kein Foto zugeordnet.")
+            await self._schreiben(neu)
+        await self._bilder_aufraeumen(weg)
+        return anzahl
+
     async def loeschen(self, nummer: str) -> None:
         """In den Papierkorb legen. Die letzten 50 bleiben wiederherstellbar."""
         async with self.lock:

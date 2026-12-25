@@ -1,6 +1,6 @@
 """Konstanten für Kochbuch."""
 DOMAIN = "kochbuch"
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 SIGNAL = "kochbuch_geaendert"
 MAX_BILD = 12 * 1024 * 1024
 MAX_SEITE = 6 * 1024 * 1024

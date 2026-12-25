@@ -282,6 +282,8 @@ async def ws_aktion(hass, connection, msg):
             ergebnis = await sichern_mit_bild(hass, speicher, dict(daten))
         elif aktion == "aendern":
             ergebnis = await speicher.aendern(nummer, daten)
+        elif aktion == "bilder":
+            ergebnis = await speicher.bilder_setzen(dict(daten.get("zuordnung") or {}))
         elif aktion == "loeschen":
             ergebnis = await speicher.loeschen(nummer)
         elif aktion == "wiederherstellen":

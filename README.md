@@ -2,6 +2,10 @@
 
 Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
+## Neu in 0.9.0
+
+- „Fotos ergänzen“: mehrere Fotos auf einmal auswählen und Rezepten zuordnen, passende Dateinamen werden erkannt
+
 ## Neu in 0.8.0
 
 - Verlauf: Was gab es wann? Nach Tagen oder Gerichten, mit Suche und Nachtragen; Vermerk „Zuletzt …“ im Rezept
