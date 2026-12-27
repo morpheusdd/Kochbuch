@@ -2,6 +2,11 @@
 
 Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
+## Neu in 0.11.0
+
+- Einkaufsliste: gleiche Zutaten stehen in einer Zeile, Mengen werden zusammengerechnet (geschätzte Werte mit „ca.“). Beim Übertragen auch mit dem, was auf der To-do-Liste schon offen ist; bereits Übertragenes wird nicht doppelt gezählt
+- „Family Hub“ oben links, wenn man von dort kommt, und immer auf dem Wand-Tablet im Vollbild
+
 ## Neu in 0.10.0
 
 - Suchfeld beim Auswählen eines Gerichts: findet Rezepte nach Name oder Zutat, sonst lässt sich der Text direkt eintragen

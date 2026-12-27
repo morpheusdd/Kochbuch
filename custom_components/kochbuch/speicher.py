@@ -53,7 +53,7 @@ class Speicher:
         self.ordner_bilder = Path(hass.config.path(DOMAIN, "bilder"))
         self.daten = {"rezepte": {}, "ordner": list(STANDARD_ORDNER), "merkliste": [], "papierkorb": [],
                       "plan": {}, "personen": 4, "abneigungen": [], "vorlieben": [], "ideen": [], "abgelehnt": [], "gesehen": [], "ideen_vorher": [], "erledigt": [], "extra": [],
-                      "filter_aus": [], "filter_dazu": [], "filiale": None}
+                      "filter_aus": [], "filter_dazu": [], "filiale": None, "uebertragen": {}}
         self.angebote_store = Store(hass, 1, f"{DOMAIN}_angebote")
         self.sucht = False
         self.angebote = {"filiale": "", "stand": "", "fehler": "", "liste": []}
@@ -69,7 +69,7 @@ class Speicher:
 
     def ansicht(self) -> dict:
         return {"rezepte": list(self.daten["rezepte"].values()), "ordner": self.daten["ordner"], "merkliste": self.daten["merkliste"],
-                **{k: self.daten[k] for k in ("plan", "personen", "abneigungen", "vorlieben", "ideen", "erledigt", "extra", "filter_aus", "filter_dazu", "filiale")},
+                **{k: self.daten[k] for k in ("plan", "personen", "abneigungen", "vorlieben", "ideen", "erledigt", "extra", "filter_aus", "filter_dazu", "filiale", "uebertragen")},
                 "abgelehnt": [{"id": a, "titel": a} if isinstance(a, str) else {"id": a["id"], "titel": a["titel"]}
                               for a in reversed(self.daten["abgelehnt"]) if not (isinstance(a, str) and a.startswith("http"))],
                 "angebote_stand": self.angebote["stand"], "angebote_fehler": self.angebote["fehler"]}
@@ -292,6 +292,16 @@ class Speicher:
                 neu["erledigt"] = [*neu["erledigt"], str(schluessel)[:300]][-800:]
             await self._schreiben(neu)
 
+    async def uebertragen(self, eintraege: dict) -> None:
+        """Merken, welche Mengen schon auf der To-do-Liste stehen, damit nichts doppelt gezählt wird."""
+        async with self.lock:
+            neu = deepcopy(self.daten)
+            for schluessel, mengen in eintraege.items():
+                neu["uebertragen"].pop(str(schluessel)[:300], None)
+                neu["uebertragen"][str(schluessel)[:300]] = {str(u)[:20]: float(a) for u, a in dict(mengen).items()}
+            neu["uebertragen"] = dict(list(neu["uebertragen"].items())[-800:])
+            await self._schreiben(neu)
+
     async def extra(self, name: str, weg: bool = False) -> None:
         name = text(name, 120).replace("\n", " ")
         async with self.lock:
@@ -300,6 +310,7 @@ class Speicher:
             if name and not weg:
                 neu["extra"] = [*neu["extra"], name][-200:]
             neu["erledigt"] = [s for s in neu["erledigt"] if s != "+" + name]
+            neu["uebertragen"].pop("+" + name, None)
             await self._schreiben(neu)
 
     async def ideen_setzen(self, ideen: list, ergaenzen: bool = False) -> int:

@@ -326,6 +326,8 @@ async def ws_aktion(hass, connection, msg):
             ergebnis = speicher.angebote
         elif aktion == "haken":
             ergebnis = await speicher.haken(str(daten.get("schluessel") or ""), daten.get("an") is True)
+        elif aktion == "uebertragen":
+            ergebnis = await speicher.uebertragen(dict(daten.get("eintraege") or {}))
         elif aktion == "extra":
             ergebnis = await speicher.extra(str(daten.get("name") or ""), daten.get("weg") is True)
         elif aktion == "ideen_holen":
@@ -344,7 +346,7 @@ async def ws_aktion(hass, connection, msg):
             ergebnis = await speicher.vergessen(nummer)
         else:
             raise ValueError("Unbekannte Aktion.")
-    except ValueError as fehler:
+    except (ValueError, TypeError) as fehler:
         connection.send_error(msg["id"], "kein_rezept" if isinstance(fehler, KeinRezept) else "ungueltig", str(fehler))
         return
     connection.send_result(msg["id"], ergebnis)
