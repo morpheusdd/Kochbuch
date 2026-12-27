@@ -29,4 +29,7 @@ plan_lesen:
   fields:
     von: {selector: {date: }}
     tage: {default: 7, selector: {number: {min: 1, max: 60, mode: box}}}
+plan_setzen:
+  fields:
+    eintraege: {required: true, example: '{"2027-01-05": {"titel": "Lasagne"}, "2027-01-06": null}', selector: {object: }}
 uebersicht:

@@ -20,7 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, MAX_BILD, SIGNAL, VERSION
+from .const import DOMAIN, EREIGNIS_PLAN, MAX_BILD, SIGNAL, VERSION
 from .netz import KeinRezept, angebote_von, bild_von, filialen_von, finde_link, rezept_von, vorschlaege_von
 from .rezept import aus_text
 from .speicher import BILD_ID, Speicher
@@ -48,6 +48,7 @@ REZEPT_SCHEMA = vol.Schema({
 })
 IDEEN_SCHEMA = vol.Schema({vol.Required("ideen"): vol.All(cv.ensure_list, [dict]), vol.Optional("ergaenzen", default=False): cv.boolean})
 PLAN_SCHEMA = vol.Schema({vol.Optional("von"): cv.date, vol.Optional("tage", default=7): vol.All(vol.Coerce(int), vol.Range(min=1, max=60))})
+PLAN_SETZEN_SCHEMA = vol.Schema({vol.Required("eintraege"): dict})
 LINK_SCHEMA = vol.Schema({vol.Required("url"): cv.string})
 
 
@@ -99,6 +100,16 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                          "bild": f"/api/kochbuch/bild/{rezept['bild']}" if rezept and rezept["bild"] else ""})
         return {"tage": tage}
 
+    async def plan_setzen(call: ServiceCall) -> dict:
+        """Tage ändern oder leeren, etwa aus dem Family Hub. Ohne Einträge nur den ganzen Plan lesen."""
+        speicher = _speicher(hass)
+        try:
+            if call.data["eintraege"]:
+                await speicher.plan_von_aussen(call.data["eintraege"])
+        except (ValueError, AttributeError, TypeError) as fehler:
+            raise HomeAssistantError(str(fehler)) from fehler
+        return {"plan": speicher.plan_ansicht()}
+
     async def uebersicht(call: ServiceCall) -> dict:
         """Kurzfassung für passende Vorschläge: was es gibt, was beliebt ist und was nicht."""
         d = _speicher(hass).daten
@@ -118,6 +129,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.services.async_register(DOMAIN, "geschmack_setzen", geschmack_setzen,
                                  vol.Schema({vol.Optional(k): vol.All(cv.ensure_list, [cv.string]) for k in ("vorlieben", "abneigungen")}), SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "plan_lesen", plan_lesen, PLAN_SCHEMA, SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "plan_setzen", plan_setzen, PLAN_SETZEN_SCHEMA, SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "uebersicht", uebersicht, vol.Schema({}), SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "link_speichern", link_speichern, LINK_SCHEMA, SupportsResponse.OPTIONAL)
     return True
@@ -156,6 +168,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         module_url=f"/kochbuch-oberflaeche/kochbuch.js?v={VERSION}",
         embed_iframe=False, require_admin=False,
     )
+    # Der Family Hub gleicht seinen Essensplan ab, sobald das Kochbuch bereit ist.
+    hass.bus.async_fire(EREIGNIS_PLAN)
     return True
 
 

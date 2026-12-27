@@ -2,6 +2,12 @@
 
 Gemeinsame Rezeptsammlung mit Kochmodus als eigener Bereich in der Seitenleiste.
 
+## Neu in 0.10.0
+
+- Suchfeld beim Auswählen eines Gerichts: findet Rezepte nach Name oder Zutat, sonst lässt sich der Text direkt eintragen
+- Gemeinsamer Essensplan mit dem [Family Hub](https://github.com/morpheusdd/Familyhub) ab Version 1.6.0: Änderungen gelten in beiden, ein Gericht im Family Hub öffnet hier das Rezept
+- Neuer Dienst `kochbuch.plan_setzen`, Ereignis `kochbuch_plan_geaendert`
+
 ## Neu in 0.9.0
 
 - „Fotos ergänzen“: mehrere Fotos auf einmal auswählen und Rezepten zuordnen, passende Dateinamen werden erkannt

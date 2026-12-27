@@ -113,6 +113,16 @@
         }
       }
     },
+    "plan_setzen": {
+      "name": "Essensplan ändern",
+      "description": "Setzt oder leert einzelne Tage und gibt den ganzen Plan zurück.",
+      "fields": {
+        "eintraege": {
+          "name": "Einträge",
+          "description": "Datum mit Titel des Gerichts, oder leer zum Löschen."
+        }
+      }
+    },
     "uebersicht": {
       "name": "Übersicht lesen",
       "description": "Kurzfassung von Rezepten, Plan und Vorlieben."

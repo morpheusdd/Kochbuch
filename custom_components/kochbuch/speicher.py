@@ -13,7 +13,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, MAX_BILD, SIGNAL
+from .const import DOMAIN, EREIGNIS_PLAN, MAX_BILD, SIGNAL
 from .rezept import pruefe, text, zahl
 
 BILD_ID = re.compile(r"^[0-9a-f]{32}\.(?:jpg|png|webp)$")
@@ -29,6 +29,20 @@ def bildart(daten: bytes) -> str | None:
     if daten[:4] == b"RIFF" and daten[8:12] == b"WEBP":
         return "webp"
     return None
+
+
+def gleich(titel: str) -> str:
+    """Gerichtename zum Vergleichen, ohne Groß/Klein und unsichtbare Zeichen."""
+    return " ".join(re.sub(r"[\ufeff\u200b\u00ad]", "", str(titel or "")).casefold().split())
+
+
+def _plan_ansicht(daten: dict, von: str = "", bis: str = "9999") -> dict:
+    fertig = {}
+    for tag, eintrag in daten["plan"].items():
+        if von <= tag <= bis:
+            rezept = daten["rezepte"].get(eintrag["rezept"])
+            fertig[tag] = {"rezept": rezept["id"] if rezept else "", "titel": rezept["titel"] if rezept else eintrag["titel"], "portionen": eintrag["portionen"]}
+    return fertig
 
 
 class Speicher:
@@ -60,10 +74,16 @@ class Speicher:
                               for a in reversed(self.daten["abgelehnt"]) if not (isinstance(a, str) and a.startswith("http"))],
                 "angebote_stand": self.angebote["stand"], "angebote_fehler": self.angebote["fehler"]}
 
+    def plan_ansicht(self, von: str = "", bis: str = "9999") -> dict:
+        """Belegte Tage mit dem aktuellen Namen des Rezepts."""
+        return _plan_ansicht(self.daten, von, bis)
+
     async def _schreiben(self, neu: dict) -> None:
         await self.store.async_save(neu)
-        self.daten = neu
+        alt, self.daten = self.daten, neu
         async_dispatcher_send(self.hass, SIGNAL)
+        if _plan_ansicht(alt) != _plan_ansicht(neu):
+            self.hass.bus.async_fire(EREIGNIS_PLAN)
 
     async def sichern(self, roh: dict) -> dict:
         """Rezept neu anlegen oder ändern."""
@@ -214,6 +234,25 @@ class Speicher:
             grenze = (dt_util.now().date() - timedelta(days=1100)).isoformat()
             neu["plan"] = {t: w for t, w in sorted(neu["plan"].items()) if t >= grenze}
             await self._schreiben(neu)
+
+    async def plan_von_aussen(self, eintraege: dict) -> None:
+        """Änderungen aus dem Family Hub. Dort gibt es nur Namen, deshalb hier Rezept und Portionen dazu suchen."""
+        d, fertig = self.daten, {}
+        namen = {gleich(r["titel"]): r["id"] for r in reversed(list(d["rezepte"].values()))}
+        vorher = [d["plan"][t] for t in eintraege if t in d["plan"]]
+        for tag, wert in eintraege.items():
+            if not wert or not gleich(wert.get("titel")):
+                fertig[tag] = None
+                continue
+            name = gleich(wert["titel"])
+            rezept = d["rezepte"].get(str(wert.get("rezept") or ""))
+            nummer = rezept["id"] if rezept and gleich(rezept["titel"]) == name else namen.get(name, "")
+            # Beim Verschieben und Tauschen wandern die Portionen mit dem Gericht.
+            alt = next((e for e in vorher if (e["rezept"] == nummer if nummer else not e["rezept"] and gleich(e["titel"]) == name)), None)
+            fertig[tag] = {"rezept": nummer, "titel": wert["titel"], "portionen": alt["portionen"] if alt else d["personen"]}
+        tage = list(fertig.items())
+        for i in range(0, len(tage), 50):
+            await self.planen(dict(tage[i:i + 50]))
 
     async def einstellen(self, felder: dict) -> None:
         async with self.lock:
